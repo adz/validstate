@@ -51,6 +51,7 @@ module Settings =
 
 - Wire names are camelCased property names (`timeMode`).
 - `Schema.parse` runs constraints and accumulates every failure. `Json.deserialize` (the compiled codec) checks only the wire shape and is for trusted payloads.
+- `Schema.parseJson schema text` parses JSON text and enforces JSON scalar fidelity: text fields reject numbers and Booleans, numeric fields reject quoted numbers, Boolean fields reject `"true"`. Use it for JSON bodies and files; `Schema.parse` stays lenient for query/form input.
 - `Json.parseData` throws `JsonCodecException` on malformed JSON. Wrap it when the text is untrusted.
 - Test the round trip: `Assert.Equal(Ok settings, Settings.parse (Settings.serialize settings))`, plus one invalid value whose error message names the field path.
 
@@ -74,13 +75,32 @@ module SearchPattern =
     let refinement = Refinement.define usable construct (fun (SearchPattern(query, _)) -> query)
 
     let create query : Result<SearchPattern, string> =
-        Refinement.create refinement query |> Result.mapError Violation.render
+        Refinement.createText refinement query
 ```
 
 - `Refinement.define constraint construct project`. `project` must return exactly the raw value that was admitted.
+- `Refinement.createText` is `Refinement.create` plus `Violation.render`; use `Refinement.createWith render` when callers need a different error renderer.
 - Prefer built-in constraints (`between`, `present`, `maxLength`, `oneOf`, `email`) because they carry inspectable metadata. Use `Constraint.customWith` for rules no built-in describes; the message in `AtomicViolation.Described` is what `Violation.render` shows.
 - `Constraint.all [ ... ]` combines rules and reports every failure.
 - A refined union that holds a function has no structural equality. Compare such values with `obj.ReferenceEquals`.
+
+## Nested unions and wire tags
+
+Lift a sub-union schema into a case of a parent union with `UnionCase.value` — don't hand-write wrap/unwrap helpers:
+
+```fsharp
+UnionCase.value "customer" Command.Customer (function Command.Customer c -> Some c | _ -> None) customerCommandSchema
+```
+
+`Schema.tagOf schema value` returns the wire tag of a trusted union or enum value, so history text and filters cannot drift from the codec.
+
+## Inspect for forms
+
+`Inspect.fieldAt path schema` resolves one field's description by path, and `SchemaDescription.unwrapOptional` looks through an optional wrapper to its payload's constraints.
+
+## Custom test generators
+
+`Reified.Schema.Testing.SchemaGen.rawWith custom schema` derives an FsCheck generator with per-path overrides (`Map<string, Gen<Data>>`); `SchemaGen.modelWith` parses those values back through the schema into `Gen<'model>`.
 
 ## Read arbitrary JSON
 
