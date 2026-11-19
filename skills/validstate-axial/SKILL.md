@@ -1,6 +1,6 @@
 ---
 name: validstate-axial
-description: How to write F# effects with Axial (Flow, FlowStream, Queue, Hub, Cache, App, Axial.FileSystem, Axial.PlatformService) under Axial.Guardrails at error severity. Use when writing or reviewing F# code that reads files, the clock or environment variables, streams or searches data, runs background or long-lived work, designs an Axial service, or bridges flows into Elmish; when a build fails with AXG001-AXG008; or when adding Axial to a project.
+description: How to write F# effects with Axial (Flow, FlowStream, Queue, Hub, Cache, App, Axial.FileSystem, Axial.PlatformService) under Axial.Guardrails at error severity. Use when writing or reviewing F# code that reads files, the clock or environment variables, streams or searches data, runs background or long-lived work, designs an Axial service, or bridges flows into Elmish; when a build fails with AXG001-AXG014; or when adding Axial to a project.
 ---
 
 # Axial, the validstate way
@@ -9,11 +9,9 @@ Axial makes a workflow's dependencies and expected failures part of its type: `F
 
 ## Set up a project
 
+Install the tool once (`dotnet tool install Axial.Tool`), then run `axial init` (or `axial init --ci github|gitlab|bitbucket|other`) to create `Axial.Guardrails.toml`, `Axial.Guardrails.baseline` and `Axial.Guardrails.lock`. Keep the package reference:
+
 ```xml
-<!-- Directory.Build.props -->
-<PropertyGroup>
-  <AxialGuardrailsSeverity>error</AxialGuardrailsSeverity>
-</PropertyGroup>
 <ItemGroup>
   <PackageReference Include="Axial.Guardrails" PrivateAssets="all" />
 </ItemGroup>
@@ -54,8 +52,8 @@ let readConfig (path: string) : Flow<'env, ConfigError, Config> when 'env :> IHa
 
 - `FileSystem.*` returns `Flow<'env, FileSystemError, _>`. Map it into your own error union at once.
 - `Flow.fromBlocking` runs CPU-heavy or synchronous work on the thread pool; thrown exceptions become defects. `Flow.attemptBlocking` puts them in the typed error channel as `exn`.
-- `Flow.orElseWith` recovers but keeps the same error type. To recover completely into `Never` (for example, "missing file means defaults"), use `load |> Flow.map Some |> Flow.recover (fun _ -> Flow.succeed None)`.
-- Never recover errors with `Flow.fold`: its failure handler receives every `Cause`, including `Cause.Interrupt`, so a fold that returns a default turns a shutdown request into a normal result and the program keeps running. `Flow.recover` and `Flow.orElseWith` handle only the typed failure and let interruption and defects through.
+- `Flow.orElseWith` recovers but keeps the same error type. To recover into a new error type, use `Flow.fold onSuccess onError` (plain values) or `Flow.recover handler` (when recovery itself runs a flow). For "missing file means defaults": `load |> Flow.fold Some (fun _ -> None)`.
+- `Flow.fold` and `Flow.recover` handle only the typed failure; defects and interruption pass straight through. A recovery handler that returns a default will not swallow a shutdown request.
 - `Flow.widenError` lifts a `Flow<_, Never, _>` into any error type.
 - `for x in xs do do! step x` works inside `flow { }`, including recursion (`let rec visit node = flow { ... do! visit child }`).
 - Give each error union a hand-written `ToString`. Guardrails AXG006 rejects `string error` or `$"{error}"` otherwise, because the generated `ToString` uses reflection that NativeAOT removes.
@@ -73,7 +71,7 @@ let load<'env when 'env :> IHasEnvironmentVariables and 'env :> IHasFileSystem> 
 - `Flow.run env flow` blocks and returns `Exit<'value, 'error>` (tests, scripts).
 - `Flow.toAsync env flow` is cold; use it at non-Elmish asynchronous boundaries. Elmish commands use `Cmd.OfFlow` below.
 - `flow.StartAsTask(env, cancellationToken)` starts now with a token you control. Use it for cancellable work such as a search that a newer search replaces.
-- Render failures with `Cause.prettyPrint (fun e -> e.ToString()) cause`.
+- Render failures with `Cause.prettyPrint (fun e -> e.ToString()) cause`. When the flow cannot fail (`Flow<_, Never, _>`), use `Never.absurd` in place of a throwaway `fun _ -> ""` error handler.
 
 ### Elmish bridge
 
@@ -116,7 +114,7 @@ let walk descend root =                                      // lazy: a folder i
     FlowStream.unfoldFlow (function
         | [] -> Flow.succeed None
         | node :: rest when isContainer node && descend node ->
-            children node |> Flow.map (fun found -> Some(node, found @ rest)) |> Flow.recover (fun _ -> Flow.succeed (Some(node, rest)))
+            children node |> Flow.fold (fun found -> Some(node, found @ rest)) (fun _ -> Some(node, rest))
         | node :: rest -> Flow.succeed (Some(node, rest))) [ root ]
 
 let search pattern root =
@@ -192,6 +190,12 @@ Interface members take `unit` as their environment because the live implementati
 | AXG006 | Reflection formatting (`%A`, `string` on a union or record without a `ToString` override) | Override `ToString`, or format fields explicitly. |
 | AXG007 | `Flow.fork` (or another fork) of a flow that acquires a scoped resource and returns it, so the fiber releases it on exit | Acquire it with `Flow.forkResource`, or with `Flow.zipPar`/`sequencePar` so it moves to the caller's scope. |
 | AXG008 | Returning a scope-owned service (`Queue.makeScoped`, `Hub.makeScoped`, `Hub.subscribe`, `Cache.make*`) from `Flow.run`/`RunSynchronously`/`StartAsTask`, whose scope closes on return | Use the service inside the flow, or keep its owning scope open (an `App` root or a `Layer`). |
+| AXG009 | Raw concurrency (`Task`, `Thread`, `ThreadPool`, `TaskCompletionSource`, `CancellationTokenSource`) outside a capability-role module | Use Flow concurrency rather than raw TPL coordination; move an OS bridge into a capability-role module. |
+| AXG010 | A catch-all handler that ignores the exception | Narrow the catch to the specific exception type(s), for example `\| :? FileNotFoundException ->`. A typed catch need not use the exception value. |
+| AXG011 | Work made uncancellable with `CancellationToken.None` | Use the runtime's uninterruptible cleanup primitive instead of `CancellationToken.None`. |
+| AXG012 | Concurrent work that is discarded (not awaited and not retained) | Await it, or retain and join its owning fiber. |
+| AXG013 | Waiting on elapsed time instead of a fact (`Task.Delay`, `Thread.Sleep` as a synchronisation primitive) | Wait for a fact, not elapsed time: complete a `Deferred`/`TaskCompletionSource` and wait with a deadline, or step the test clock. |
+| AXG014 | Raw `Task`/`ValueTask` outside the boundary edge | Move it to the boundary, or use `Flow.fromTask`/`attemptTask` so the workflow owns it. |
 
 **Never add an `// axial-allow-*` directive to silence an error.** Move the effect into a service on the env and call it through the env. At a host boundary, prefer the host's asynchronous startup and shutdown hooks rather than suppressing a blocking effect.
 

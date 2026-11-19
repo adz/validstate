@@ -36,7 +36,7 @@ let ``stack trace lines join the entry above them`` () =
   ```
 
 - **Prove latest-wins and cancellation with two quick requests.** Assert that only the second request's events arrive.
-- **Drive time-based code (`debounce`, `throttle`, timeouts) with a manual clock**, not real sleeps. If you must use real time, wait on a condition with a generous upper bound. Never sleep a fixed amount and assert.
+- **Drive time-based code (`debounce`, `throttle`, timeouts) with a manual clock**, not real sleeps. Run the flow under `Flow.runTest env flow` (or `Flow.runTestWith (TestPlatform.create ()) env flow`), then advance time with `TestClock.advance duration` or `TestClock.advanceAll` inside a flow. Read the recording sink via `platform.Log.Entries`. If you must use real time, wait on a condition with a generous upper bound. Never sleep a fixed amount and assert.
 - **Test the boundary on hostile input:** archive paths with a leading `/`, empty files, binary files, nanosecond timestamps, invalid regex.
 
 ## 3. The real UI, headless

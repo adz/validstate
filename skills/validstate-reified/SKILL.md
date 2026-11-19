@@ -37,16 +37,9 @@ module Settings =
 
     let serialize settings = Json.serializeIndented codec settings
 
-    /// Untrusted input (a file a person can edit): boundary parsing with every error and its path.
-    let parse (text: string) =
-        match Schema.parse schema (Json.parseData text) with
-        | Ok settings -> Ok settings
-        | Error errors ->
-            errors
-            |> SchemaErrors.toList
-            |> List.map (fun issue -> $"{SchemaPath.format issue.Path}: {SchemaError.render issue.Error}")
-            |> String.concat "; "
-            |> Error
+    /// Untrusted input (a JSON body or file): strict scalars and every error with its path.
+    let parse (text: string) : Result<Settings, string> =
+        Schema.parseJson schema text |> Result.mapError SchemaErrors.toString
 ```
 
 - Wire names are camelCased property names (`timeMode`).
