@@ -1,4 +1,4 @@
-name: Templates
+name: Templates and skills
 
 on:
   push:
@@ -16,6 +16,22 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
 
 jobs:
+  # Compiles the skills' F# examples against the packages the template pins, and checks the Guardrails table.
+  skills:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Check the skills
+        run: python3 scripts/check-skills.py
+
   # Generates a project from each template and proves it builds, passes its tests and self-tests as NativeAOT.
   verify:
     runs-on: ubuntu-latest
@@ -47,6 +63,7 @@ jobs:
         working-directory: generated/DemoTool
         run: |
           dotnet build DemoTool.slnx --configuration Release --nologo -v minimal -m:1
+          dotnet build DemoTool.slnx --configuration Release --nologo -v minimal -m:1 -p:AxialGuardrailsMode=Full
           dotnet test --project tests/DemoTool.Tests/DemoTool.Tests.fsproj --configuration Release --no-build
 
       - name: NativeAOT self-test of the generated project
@@ -63,7 +80,7 @@ jobs:
 
   # A templates-vX.Y.Z tag publishes Validstate.Templates to NuGet. Needs repository secret NUGET_API_KEY.
   publish:
-    needs: verify
+    needs: [skills, verify]
     if: startsWith(github.ref, 'refs/tags/templates-v')
     runs-on: ubuntu-latest
 
