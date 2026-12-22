@@ -5,6 +5,8 @@ description: How to model an F# application so invalid states can't be built and
 
 # Modelling for correctness
 
+Checked against Reified.Schema 0.14.0, Axial 0.18.0 and Elmish 5.
+
 The validstate libraries share one idea: correctness should come from structure, not discipline. Put each rule where a type, a schema or an analyzer enforces it, and let every other piece of code trust it.
 
 Two rules underlie everything below:
@@ -20,11 +22,13 @@ Two rules underlie everything below:
 | True only at one boundary (a form's max length, an allowed range for this API) | A **Reified constraint** on the schema field | Visible where it applies, without changing the type. |
 | Between fields (start before end) | A **private record** built only through `constructResult` or a `create` function, with a public draft record for editing | No field type can carry it. |
 | Which states a thing can be in (loading, showing, failed) | A **discriminated union** whose cases carry only the data valid in that state | Removes the "flag set but data missing" combinations. |
-| A dependency (files, clock, environment) | An **Axial service** on the environment, enforced by Guardrails | Fakes for tests come free, and ambient calls fail the build. |
+| What the code may touch (files, HTTP, processes, your own services) | An **Axial service** on the environment | The type shows it, tests pass a fake, and Guardrails points at calls that go round it. |
+| Time, random values, GUIDs, logging | Nothing: Axial's **runtime** supplies them (`Clock.now`, `Guid.newGuid`, `Log.info`) | Tests replace the runtime; the model and the environment stay free of them. |
+| Configuration (environment variables, files, arguments) | A **Reified schema** loaded once with `Config.load`, then a plain value | Code past startup reads a typed value, not a variable name. |
 
 Prefer the lowest rung that prevents a real problem. A refinement that nothing downstream benefits from is a constraint dressed up as a type.
 
-```fsharp
+```fsharp fragment
 type ViewerState =
     | NothingOpen
     | Opening of Node
@@ -51,8 +55,12 @@ type FilesError =
 
 - **Failure or defect.** An expected outcome (file missing, query invalid, remote down) is a typed failure (`Flow.fail`, `Error`). A bug or broken invariant is a defect: let it throw outside `flow { }`, or use `Flow.die` inside. Defects go to a crash path, never into the typed channel.
 - **Map at the edges.** Convert a library's error into yours where you call it (`FileSystem.readAllText path |> Flow.mapError ReadFailed`), so each layer has one error type.
-- **Render explicitly.** Give every error union, and any record that might be printed, a hand-written `ToString`, or a `describe` function. Generated `ToString` and `%A` use reflection that NativeAOT and trimming remove. Axial Guardrails (AXG006) rejects them in flows.
+- **Render explicitly.** Give every error union, and any record that might be printed, a hand-written `ToString`, or a `describe` function. Generated `ToString` and `%A` use reflection that NativeAOT and trimming remove. Axial.Guardrails reports them (AXG006), most of them only in a Full build.
 - **`Never` means it can't fail.** A flow typed `Flow<'env, Never, 'value>` has handled every failure. Use `Flow.widenError` to pass it where an error type is expected.
+
+## Stopped is not failed
+
+A flow that was interrupted has not failed: somebody asked it to stop. Do not give your error union a `Cancelled` case, and do not turn an `Exit` with an interruption in it into an ordinary error. Code that handles errors would then retry or carry on. Where the reason matters ("too slow", "the user closed it"), model the reasons as their own union, settled once: see "Stopping and cleanup" in the `validstate-axial` skill.
 
 ## Results through Elmish (any host)
 
@@ -74,7 +82,7 @@ This works the same with Elmish.Avalonia.Glue, Avalonia.FuncUI, Elmish.WPF, Fabu
 ## Time
 
 - Store instants as `DateTimeOffset` in UTC. Convert to a zone only to display.
-- Read the clock through Axial's `IClock` (`Clock.now`), so tests control time and Guardrails can see the dependency.
+- Read the clock with Axial's `Clock.now` and pass the value into pure code. Tests control time by replacing the runtime's clock (`Flow.runTest`, `Flow.withClock`). There is no clock member on the environment.
 - Resolve the local time zone once at the boundary and pass it as a value. Decide explicitly what a timestamp without an offset means, and say so in the UI.
 
 ## Identity
@@ -94,5 +102,5 @@ This works the same with Elmish.Avalonia.Glue, Avalonia.FuncUI, Elmish.WPF, Fabu
 - [ ] Every boundary has one error union with a hand-written `ToString`.
 - [ ] Untrusted input can't throw past the boundary.
 - [ ] Messages carry typed results, and `update` ignores stale ones.
-- [ ] No ambient clock, file system or environment use outside a service.
+- [ ] No raw clock, file or environment-variable call in domain code; `dotnet build -p:AxialGuardrailsMode=Full` agrees.
 - [ ] Collections are keyed by identity.

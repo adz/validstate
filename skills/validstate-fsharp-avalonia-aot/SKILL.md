@@ -5,6 +5,8 @@ description: Practical rules for an all-F# Avalonia 12 desktop app with ShadUI t
 
 # All-F# Avalonia 12 + ShadUI + NativeAOT
 
+Checked against Avalonia 12.1.3, ShadUI 0.2.4 and the .NET 10 SDK.
+
 ## Project file
 
 ```xml
@@ -32,7 +34,7 @@ Work around it without C#:
 
 - **Per-row rendering** (rich text with coloured runs): subclass the control and render from `DataContext`:
 
-  ```fsharp
+  ```fsharp fragment
   type LogLine() =
       inherit TextBlock()
       override _.StyleKeyOverride = typeof<TextBlock>     // keep TextBlock styles
@@ -64,10 +66,10 @@ Work around it without C#:
 ## NativeAOT
 
 - `dotnet publish src/App -r win-x64 -c Release -o artifacts/publish`. The native link needs MSVC build tools. If it fails with `'vswhere.exe' is not recognized`, add `C:\Program Files (x86)\Microsoft Visual Studio\Installer` to `PATH`.
-- Expect `IL2104`/`IL3053` aggregate warnings from **FSharp.Core** only; they come from its reflection-based printf and `%A`. Keep your own code free of `%A` and union `ToString` (Axial Guardrails AXG006 enforces this), and treat any IL warning that names your assemblies as a bug.
+- Expect `IL2104`/`IL3053` aggregate warnings from **FSharp.Core** only; they come from its reflection-based printf and `%A`. Keep your own code free of `%A` and union `ToString` (Axial.Guardrails reports both as AXG006; run its Full mode, because Fast sees only a literal `%A`), and treat any IL warning that names your assemblies as a bug.
 - Prove the native binary works instead of trusting that it compiled. Add a `--snapshot <png>` option that renders the window with `RenderTargetBitmap` after a scripted action, then exits, and look at the PNG:
 
-  ```fsharp
+  ```fsharp fragment
   use bitmap = new RenderTargetBitmap(PixelSize(int window.Bounds.Width, int window.Bounds.Height), Vector(96.0, 96.0))
   bitmap.Render window
   bitmap.Save path

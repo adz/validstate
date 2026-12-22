@@ -1,211 +1,172 @@
 ---
 name: validstate-axial
-description: How to write F# effects with Axial (Flow, FlowStream, Queue, Hub, Cache, App, Axial.FileSystem, Axial.PlatformService) under Axial.Guardrails at error severity. Use when writing or reviewing F# code that reads files, the clock or environment variables, streams or searches data, runs background or long-lived work, designs an Axial service, or bridges flows into Elmish; when a build fails with AXG001-AXG014; or when adding Axial to a project.
+description: How to write F# effects with Axial 0.18 (Flow, FlowStream, Deferred, Queue, Cache, Axial.FileSystem, Axial.Configuration, Axial.Process, Axial.ElmishFlows) under Axial.Guardrails. Use when writing or reviewing F# code that reads files or configuration, starts processes, talks to sockets, waits, times out, cancels, cleans up, runs background work, or uses Task, CancellationToken, TaskCompletionSource, locks or threads in an Axial project; when designing an Axial service or bridging flows into Elmish; when a build reports AXG001-AXG014; or when adding or upgrading Axial.
 ---
 
 # Axial, the validstate way
 
-Axial makes a workflow's dependencies and expected failures part of its type: `Flow<'env, 'error, 'value>`. A flow is a cold description; nothing runs until a boundary starts it.
+Checked against Axial 0.18.0 (all `Axial.*` packages share one version). Axial is pre-1.0 and minor versions remove APIs: if the project pins another version, check signatures before copying.
 
-## Set up a project
+`Flow<'env, 'error, 'value>` is a cold description of work: what it may touch, how it can fail, what it gives. Nothing runs until a boundary starts it.
 
-Install the tool once (`dotnet tool install Axial.Tool`), then run `axial init` (or `axial init --ci github|gitlab|bitbucket|other`) to create `Axial.Guardrails.toml`, `Axial.Guardrails.baseline` and `Axial.Guardrails.lock`. Keep the package reference:
+Read these when you need them:
 
-```xml
-<ItemGroup>
-  <PackageReference Include="Axial.Guardrails" PrivateAssets="all" />
-</ItemGroup>
+- [reference.md](reference.md): project setup, configuration, services, sockets, streams, long-lived services, Elmish, tests, and what changed since 0.11.
+- [guardrails.md](guardrails.md): the AXG rules, claims and allowances, policy review.
+
+## Stopping and cleanup
+
+Most serious bugs in Axial code are here. A flow can end three ways: success, a typed failure (`Cause.Fail`), or neither: it was interrupted (`Cause.Interrupt`) or it hit a bug (`Cause.Die`).
+
+**1. The flow's own interruption is the only stop signal.** Do not keep a `CancellationToken` or a "stopping" flag in the environment, a record or a class beside the one Axial passes: the two will disagree. To check inside a long loop, use `Flow.ensureNotCanceled`. To stop something, interrupt its fiber, race it, or time it out. A token appears only inside the function given to `Flow.attemptTask` or `Flow.fromTask`, and goes straight to the .NET call.
+
+**2. An interruption must stay an interruption.** `Flow.exit` and `Flow.foldCauseFlow` hand you interruption as a value. A catch-all on `Exit.Failure` then turns "stop" into an ordinary error, and the caller recovers, retries or continues. Test `Cause.isInterrupted` first and pass it on:
+
+```fsharp
+let attemptStep (step: Flow<'env, StepError, unit>) : Flow<'env, StepError, StepOutcome> =
+    flow {
+        match! Flow.exit step with
+        | Exit.Success () -> return Done
+        | Exit.Failure cause when Cause.isInterrupted cause -> return! Flow.ofExit (Exit.Failure cause)
+        | Exit.Failure cause -> return NotDone(Cause.prettyPrint _.ToString() cause)
+    }
 ```
 
-Reference `Axial`, plus `Axial.FileSystem` and `Axial.PlatformService` when you touch files, the clock, or environment variables. Referencing a package switches its guardrail on.
+If you only care about the typed error, use `Flow.recover`, `Flow.fold` or `Flow.mapError`: they never see an interruption.
 
-Prove the analyzer is live before trusting a clean build. Add a throwaway file that calls `System.IO.File.Exists "x"` and `System.DateTime.Now`, build, expect two `AXG001` errors, then delete the file.
+**3. Work that must happen although the flow was stopped goes in a finalizer.** `Flow.recover` is not cleanup: an interruption skips it, and its handler can itself be interrupted. These run without the flow's cancellation and keep the original outcome:
 
-## Model the environment as one record of services
+| Need | Use |
+| --- | --- |
+| Always, whatever happened | `Flow.ensuring finalizer` |
+| Depends on how it ended (commit or roll back; close on any failure) | `Flow.onExit (fun exit -> ...)` |
+| Only when it was stopped | `Flow.onInterrupt handler` |
+| Release something acquired, across several calls | `Flow.scopeAcquireRelease acquire release` inside `Flow.scoped`, or a `Resource` |
+| Dispose within one block | `use` / `use!` |
+
+A finalizer cannot fail with a typed error, so handle its errors inside it. Nothing can interrupt it from outside either, so give it a time limit:
+
+```fsharp
+let runMachine (work: Flow<'env, StepError, unit>) (switchOff: Flow<'env, StepError, unit>) =
+    work
+    |> Flow.onExit (function
+        | Exit.Success () -> Flow.succeed ()
+        | Exit.Failure _ ->
+            switchOff
+            |> Flow.timeout (TimeSpan.FromSeconds 5.0) SwitchOffTimedOut
+            |> Flow.recover (fun error -> Log.error $"Could not switch off: {error.ToString()}"))
+```
+
+**4. A write you have sent may still take effect after you cancel it.** Cancelling the .NET call stops your waiting, not the device or server. Before compensating (switching off, rolling back), let a write that has begun finish, within a limit. Otherwise the late write can land after the compensation and undo it.
+
+```fsharp
+/// Once `write` has begun, a stop waits for it to end. A stop that came first prevents it.
+let finishOnceBegun (limit: TimeSpan) (write: Flow<'env, StepError, unit>) : Flow<'env, StepError, unit> =
+    flow {
+        do! Flow.ensureNotCanceled
+        let! ended = Deferred.make ()
+
+        // onExit supplies the region without cancellation; the write's own result travels through `ended`.
+        do!
+            Flow.succeed ()
+            |> Flow.onExit (fun _ ->
+                write
+                |> Flow.timeout limit WriteTimedOut
+                |> Flow.exit
+                |> Flow.bind (fun exit -> Deferred.complete exit ended |> Flow.ignore))
+
+        return! Deferred.await ended
+    }
+```
+
+After `WriteTimedOut` you do not know whether it took effect: read the state back, or compensate in a way that is right either way.
+
+**5. "Why did it end" is a `Deferred` that fails once.** It replaces a stopped flag, a token source and a nullable reason. The first reason wins, everyone waiting sees it, and racing against it stops the work:
+
+```fsharp
+let untilEnded (ended: Deferred<EndReason, Never>) (work: Flow<'env, EndReason, 'value>) : Flow<'env, EndReason, 'value> =
+    work |> Flow.race (Deferred.await ended |> Flow.map Never.absurd)
+
+/// Callable from a plain .NET callback. False when it had already ended for another reason.
+let finish (reason: EndReason) (ended: Deferred<EndReason, Never>) : bool = Deferred.failNow reason ended
+```
+
+`Flow.race` gives the first to finish, whether it succeeded or failed; it interrupts the other and waits for its cleanup. `Flow.timeout` waits for cleanup too.
+
+## If you are about to write X, write Y
+
+| .NET | Axial |
+| --- | --- |
+| `TaskCompletionSource` | `Deferred.make`, `Deferred.await`; in a callback `Deferred.succeedNow`, `Deferred.failNow` |
+| `CancellationTokenSource` | `Flow.timeout`, `Flow.race`, or `Flow.fork` with `Fiber.interrupt`; newest-wins is `Flow.forkReplacing` |
+| `Task.WhenAny` with `Task.Delay` | `Flow.timeout`, `Flow.timeoutOption` |
+| `Task.WhenAny` | `Flow.race` |
+| `Task.WhenAll` | `and!` in `flow { }`; `Flow.traversePar` over a list |
+| `Task.Run` | `Flow.fork` to start work; `Flow.runOn RunOn.ThreadPool` to move it; `Flow.attemptBlocking` for a blocking call |
+| `Thread` | `Flow.runOn RunOn.DedicatedThread` |
+| `Thread.Sleep`, `Task.Delay` | `Flow.sleep`; to wait for a fact, `Deferred.await` or `SubscriptionRef.awaitWhere` |
+| `SemaphoreSlim`, a lock held for a turn | `Semaphore.make`, `Semaphore.withPermit` |
+| `BlockingCollection`, `Channel` | `Queue.bounded`, `Queue.offer`, `Dequeue.take`; in a callback `Queue.tryOffer` |
+| `lock` around mutable state | `Ref.make`, `Ref.update`, `Ref.modify` (`open Axial.State`) |
+| `Stopwatch` | `Clock.timed`, `Clock.elapsed` |
+| `DateTime.UtcNow`, `Guid.NewGuid()`, `Random()` | `Clock.now`, `Guid.newGuid`, `Random.nextDouble` |
+| `File.*`, `Directory.*` | `FileSystem.*`; `Files.writeAllTextAtomic` to replace a file |
+| `FileSystemWatcher` | `Files.watch` |
+| `Console.*` | `Console.writeLine`, `Console.readLine` (Axial.Console) |
+| `Process.Start` | `Process.commandArgs` with `Process.toFlow`; to open a URL or document, `Process.shellOpen` |
+| `Environment.GetEnvironmentVariable` | `ConfigSource.environment`, loaded once at startup |
+| `Environment.ProcessorCount` | `Parallelism.ofProcessors`, `Parallelism.count` |
+| `TimeZoneInfo.Local` | `TimeZone.local` |
+| `new HttpClient` per call | `IHttp` from Axial.HttpClient, over one shared client |
+
+A fork belongs to the scope it was made in and is interrupted when that closes.
+
+## The environment holds authority, not the runtime
+
+Same Flow, different application environment and runtime platform. `'env` is a record of what the application may touch: files, HTTP, processes, console, your own services, plus loaded values. The clock, random numbers, GUIDs, logging, culture and time zone come from the runtime, never from `'env`:
 
 ```fsharp
 type AppEnv =
     { FileSystem: IFileSystem
-      Clock: IClock
-      EnvironmentVariables: IEnvironmentVariables
-      Files: IFiles }                   // your own services sit beside Axial's
-    interface IHasFileSystem with member this.FileSystem = this.FileSystem
-    interface IHasClock with member this.Clock = this.Clock
-    interface IHasEnvironmentVariables with member this.EnvironmentVariables = this.EnvironmentVariables
-    interface IHasFiles with member this.Files = this.Files
-```
+      Settings: Settings }      // a value, loaded and validated once at startup
 
-Services that own state (caches, queues, hubs) are built by a flow inside a long-lived scope; see "Host long-lived services" below.
+    interface IHasFileSystem with
+        member this.FileSystem = this.FileSystem
 
-Define your own `IHasX` interface for each app service, so library-style code can ask for `'env when 'env :> IHasFileSystem and 'env :> IHasArchives` rather than the concrete record. `PlatformEnv.live` is the only place that names platform implementations; an application `Layer` builds `AppEnv` from it. Tests override the platform record before starting the same layer: `{ PlatformEnv.live () with EnvironmentVariables = EnvironmentVariables.fromPairs [ "APPDATA", temp ] }`.
-
-## Write flows
-
-```fsharp
-let readConfig (path: string) : Flow<'env, ConfigError, Config> when 'env :> IHasFileSystem =
+let stampReport (folder: string) : Flow<'env, FileSystemError, unit> when 'env :> IHasFileSystem =
     flow {
-        let! text = FileSystem.readAllTextAsync path |> Flow.mapError ReadFailed
-        let! config = Flow.attemptBlocking (fun _ -> parse text) |> Flow.mapError ParseFailed
-        return config
+        let! now = Clock.now
+        do! Log.info "Writing the report"
+        let stamp = now.ToString("O", CultureInfo.InvariantCulture)
+        do! Files.writeAllTextAtomic (Path.Combine(folder, "report.txt")) stamp
     }
 ```
 
-- `FileSystem.*` returns `Flow<'env, FileSystemError, _>`. Map it into your own error union at once.
-- `Flow.fromBlocking` runs CPU-heavy or synchronous work on the thread pool; thrown exceptions become defects. `Flow.attemptBlocking` puts them in the typed error channel as `exn`.
-- `Flow.orElseWith` recovers but keeps the same error type. To recover into a new error type, use `Flow.fold onSuccess onError` (plain values) or `Flow.recover handler` (when recovery itself runs a flow). For "missing file means defaults": `load |> Flow.fold Some (fun _ -> None)`.
-- `Flow.fold` and `Flow.recover` handle only the typed failure; defects and interruption pass straight through. A recovery handler that returns a default will not swallow a shutdown request.
-- `Flow.widenError` lifts a `Flow<_, Never, _>` into any error type.
-- `for x in xs do do! step x` works inside `flow { }`, including recursion (`let rec visit node = flow { ... do! visit child }`).
-- Give each error union a hand-written `ToString`. Guardrails AXG006 rejects `string error` or `$"{error}"` otherwise, because the generated `ToString` uses reflection that NativeAOT removes.
+Tests replace the runtime with `Flow.runTest`, `Flow.withClock`, `Flow.withRandom`, `Flow.withGuid` or `Flow.withLogSink`, and the environment with another record. Read it with `Flow.env` (all of it) or `Flow.envWith _.Settings`. Constrain reusable code by what it needs (`'env :> IHasFileSystem`), not by the concrete record.
 
-### Value restriction
+## Writing flows
 
-A flow with no parameters and generic `'env` is a value, and F# rejects it. Make the type parameter explicit:
+- `let!` is sequential. `let! a = x` followed by `and! b = y` runs both in parallel; the first failure wins and the other is interrupted and cleaned up. Do not use `and!` when order matters.
+- Map a library's error into your own union where you call it: `|> Flow.mapError ReadFailed`.
+- `Flow.fold onSuccess onError` takes plain functions. If a handler returns a flow, use `Flow.foldFlow` or `Flow.recover`. A flow returned by a plain handler is a value nobody runs, and it can compile.
+- `Flow.attemptTask`, `attemptAsync` and `attemptBlocking` give thrown exceptions as the typed error `exn`; `fromTask`, `fromAsync` and `fromBlocking` treat them as bugs. A raw `Task` does not bind in `flow { }`.
+- Never `raise` or `failwith` in `flow { }`: `return! Flow.fail error`, or `Flow.die` for a bug.
+- Give each error union its own `ToString`. The generated one uses reflection, which NativeAOT removes. In `$"..."`, give every hole a string (`{string count}`, `{error.ToString()}`): any other hole goes through `printf`.
+- Never name a value `flow`, `stm` or `layer`: it hides the builder.
+- A generic flow without parameters needs explicit type parameters, or F# reports the value restriction: `let load<'env when 'env :> IHasFileSystem> : Flow<'env, Never, Settings> = ...`
 
-```fsharp
-let load<'env when 'env :> IHasEnvironmentVariables and 'env :> IHasFileSystem> : Flow<'env, Never, Settings> = flow { ... }
+## Before you say it is done
+
+**Fast Guardrails are not a check.** An ordinary build runs 7 of the 14 rules (`raw-effect`, `raise-in-flow`, `shared-fixture`, a literal `%A` for `reflection-format`, `raw-concurrency`, `guessed-wait`, `task-surface`), on changed files, from syntax alone, and only hints. It never runs `cancel-none` (AXG011) or `dropped-work` (AXG012), the ones that point at cancellation bugs. A clean fast build proves nothing. Run the typed set, and keep it in the project's own check and CI:
+
+```sh
+dotnet build -p:AxialGuardrailsMode=Full
 ```
 
-## Run flows at the boundary
+For a finding, in this order: use the Axial operation; else, if the file's whole job is that capability, claim it on its `Compile` item; else allow the one call with a reason, or a `gap:` name when Axial lacks the feature. Tell the human about every claim and allowance you added. Never silence a finding just to get green, and never run `axial policy approve` or a baseline command, or edit `Axial.Guardrails.lock`: those are the human's. Details in [guardrails.md](guardrails.md).
 
-- `Flow.run env flow` blocks and returns `Exit<'value, 'error>` (tests, scripts).
-- `Flow.toAsync env flow` is cold; use it at non-Elmish asynchronous boundaries. Elmish commands use `Cmd.OfFlow` below.
-- `flow.StartAsTask(env, cancellationToken)` starts now with a token you control. Use it for cancellable work such as a search that a newer search replaces.
-- Render failures with `Cause.prettyPrint (fun e -> e.ToString()) cause`. When the flow cannot fail (`Flow<_, Never, _>`), use `Never.absurd` in place of a throwaway `fun _ -> ""` error handler.
-
-### Elmish bridge
-
-Use `Axial.ElmishFlows` rather than hand-written tasks and cancellation. Create one `ElmishRuntime` per program with a `Post` function for the UI thread. Its commands run in the runtime's root scope and post results before dispatching:
-
-```fsharp
-open Axial.ElmishFlows
-
-let loadCmd runtime =
-    Cmd.OfFlow.either "load" runtime loadData DataLoaded LoadFailed
-
-let saveCmd runtime data =
-    Cmd.OfFlow.attempt "save" runtime (saveData data) SaveFailed
-```
-
-Long-running streams are subscriptions. Elmish disposal interrupts the stream without blocking its dispatch thread:
-
-```fsharp
-let subscriptions runtime model : Sub<Msg> =
-    let stream = events |> FlowStream.map EventReceived
-    Sub.OfFlowStream.subscribe [ "events" ] runtime stream (fun error -> StreamFailed(error.ToString()))
-```
-
-For latest-wins commands use `Cmd.OfFlow.Latest.either`; for a finite `Flow<_, Never, unit>` that dispatches nothing use `Cmd.OfFlow.start`. Always handle a typed failure before `start`. A program-lifetime stream is a `Sub.OfFlowStream` subscription, not a never-completing command. Supply the UI `Post` function in `ElmishRuntimeOptions`; do not put it in `AppEnv`. Elmish dispatch is not designed for concurrent callers.
-
-For a debounce, sleep through the clock service instead of `Task.Delay` (AXG001): `Flow.sleep (TimeSpan.FromMilliseconds 220.0)` and then dispatch a message that carries a generation number, so stale timers are ignored.
-
-## Prefer streams for anything that is a sequence
-
-If work produces many values over time (walking a tree, reading a file's lines, search results, file changes, progress), write it as a `FlowStream` rather than a recursive flow with a callback and a mutable counter. Streams give you back-pressure, early stop, parallelism and cleanup for free:
-
-```fsharp
-let lines node : FlowStream<'env, FilesError, string> =
-    FlowStream.using (reader node) (fun reader ->            // released when the consumer stops, however it stops
-        FlowStream.repeatFlow (Flow.fromBlocking (fun _ -> readBatch reader))
-        |> FlowStream.takeWhile (fun batch -> batch.Length > 0)
-        |> FlowStream.collect FlowStream.fromSeq)            // batch syscalls; one Flow per line is slow
-
-let walk descend root =                                      // lazy: a folder is listed only when pulled past
-    FlowStream.unfoldFlow (function
-        | [] -> Flow.succeed None
-        | node :: rest when isContainer node && descend node ->
-            children node |> Flow.fold (fun found -> Some(node, found @ rest)) (fun _ -> Some(node, rest))
-        | node :: rest -> Flow.succeed (Some(node, rest))) [ root ]
-
-let search pattern root =
-    walk descend root
-    |> FlowStream.filter isSearchable
-    |> FlowStream.indexed                                     // keep tree order for display
-    |> FlowStream.mapFlowPar (Parallelism.bounded 4) (fun (order, node) -> fileHits pattern order node)
-    |> FlowStream.scan (fun (totals, _) found -> next totals found) (empty, false)
-    |> FlowStream.takeWhile (fun (_, capped) -> not capped)   // ending the stream stops the walk and in-flight files
-```
-
-Useful operators: `debounce` + `switchMapFlow` for search-as-you-type (a newer value interrupts the running flow), `groupedWithin size window` to batch UI updates, `throttle` for progress or file-change bursts, `runTryHead` to stop at the first value. `mapFlowPar` emits in completion order; carry an index if order matters.
-
-## Host long-lived services in an application root
-
-`Cache`, `Queue`, `Hub` and `Hub.subscribe` belong to the scope they were made in. A `Flow.run` per command closes its scope when it returns, so services made there die with it. In an Elmish app, provision them with a `Layer` inside `ElmishRuntime.startLayer`; it asynchronously returns only after the environment exists and keeps every resource alive until runtime shutdown:
-
-```fsharp
-let appLayer : Layer<PlatformEnv, Never, AppEnv> =
-    Layer.fromFlow (flow {
-        let! files = Files.make
-        let! commands = Queue.sliding 1
-        let! platform = Flow.env
-        return { ... Files = files; SearchCommands = commands }
-    })
-
-let start platform post =
-    ElmishRuntime.startLayer
-        { Post = post
-          OnDefect = fun defect -> post (fun () -> raise (InvalidOperationException defect.Rendered))
-          HistoryCapacity = 32 }
-        appLayer
-        platform
-```
-
-Await startup before constructing the Elmish program or showing its first frame. The host must retain cancellable ownership of provisioning: if shutdown wins the startup race, a runtime that appears later must be stopped by that owner without posting cleanup back to an event loop that may already have exited. On shutdown, let the host await `runtime.Stop()` while its event loop remains free; do not synchronously wait on the UI thread. Inject the host's delay/deadline operation into lifecycle coordination so timeout tests control it without wall-clock races. In Avalonia, use `WindowClosingEventArgs.CloseReason` to distinguish `OSShutdown` and never cancel an OS/session shutdown. `StopAndWait` and `IDisposable` are for non-UI boundaries.
-
-- Commands from UI code go in with synchronous `Queue.tryOffer`. Let `Sub.OfFlowStream.subscribe` own the program-lifetime stream that dequeues and produces result messages. Use a `Hub` when a separately provisioned service must publish to one or more subscriptions.
-- `Cache.make` needs `'env :> IHasClock`. A cache whose lookup needs the cache itself (nested archives) can hold it in a `ref` set right after `Cache.make`. `Cache` has no expiry or size cap; keep a small LRU of keys and `Cache.invalidate` the oldest.
-- Outside Elmish, `App.startWith platform build` is the corresponding asynchronous way to publish built services while keeping their scope open.
-
-## Designing an Axial service
-
-Keep the interface to the primitives that need platform access or shared state, and compose everything else in the module, so a fake implements a few members:
-
-```fsharp
-type IFiles =
-    abstract Children: Node -> Flow<unit, FilesError, Node list>
-    abstract OpenRead: Location -> Flow<unit, FilesError, Stream>
-    abstract Watch: Location -> FlowStream<unit, FilesError, FileChange>
-type IHasFiles = abstract Files: IFiles
-
-[<RequireQualifiedAccess>]
-module Files =
-    let service<'env, 'error when 'env :> IHasFiles> : Flow<'env, 'error, IFiles> = Flow.envWith _.Files
-    let children node : Flow<'env, FilesError, Node list> when 'env :> IHasFiles =
-        flow { let! files = service in return! files.Children node |> Flow.localEnv ignore }
-    let readText, reader, lines, walk, watch = ...        // built from the three primitives
-    let make<'env when 'env :> IHasFileSystem and 'env :> IHasClock> : Flow<'env, Never, IFiles> = ...
-```
-
-Interface members take `unit` as their environment because the live implementation captures what it needs when `make` runs; `Flow.localEnv ignore` adapts them to any caller. Wrap platform callbacks (a `FileSystemWatcher`) as a `Resource` that owns the handle, feed a `Queue` with `Queue.tryOffer` from the callback, and expose `FlowStream.fromDequeue` inside `FlowStream.using`.
-
-## Guardrail quick reference
-
-| Code | Meaning | Fix |
-| --- | --- | --- |
-| AXG001 | Direct ambient effect (File, Directory, DateTime.Now, Stopwatch, Task.Delay, Thread.Sleep, Environment, Console, Random, Guid.NewGuid) | Use the service (`FileSystem.*`, `Clock.now`, `Flow.sleep`, `EnvironmentVariables.tryGet`). |
-| AXG002 | An allow directive that suppresses nothing | Delete it. |
-| AXG003 | `raise`/`failwith` inside `flow { }` | `return! Flow.fail error`, or `Flow.die` for a defect. |
-| AXG004 | Module-level `let` value in an xUnit test module | Make it a function: `let fixture () = ...`. |
-| AXG005 | `fun _ -> task` discarding the cancellation token in `Flow.fromTask`/`ColdTask` | Pass the token through. |
-| AXG006 | Reflection formatting (`%A`, `string` on a union or record without a `ToString` override) | Override `ToString`, or format fields explicitly. |
-| AXG007 | `Flow.fork` (or another fork) of a flow that acquires a scoped resource and returns it, so the fiber releases it on exit | Acquire it with `Flow.forkResource`, or with `Flow.zipPar`/`sequencePar` so it moves to the caller's scope. |
-| AXG008 | Returning a scope-owned service (`Queue.makeScoped`, `Hub.makeScoped`, `Hub.subscribe`, `Cache.make*`) from `Flow.run`/`RunSynchronously`/`StartAsTask`, whose scope closes on return | Use the service inside the flow, or keep its owning scope open (an `App` root or a `Layer`). |
-| AXG009 | Raw concurrency (`Task`, `Thread`, `ThreadPool`, `TaskCompletionSource`, `CancellationTokenSource`) outside a capability-role module | Use Flow concurrency rather than raw TPL coordination; move an OS bridge into a capability-role module. |
-| AXG010 | A catch-all handler that ignores the exception | Narrow the catch to the specific exception type(s), for example `\| :? FileNotFoundException ->`. A typed catch need not use the exception value. |
-| AXG011 | Work made uncancellable with `CancellationToken.None` | Use the runtime's uninterruptible cleanup primitive instead of `CancellationToken.None`. |
-| AXG012 | Concurrent work that is discarded (not awaited and not retained) | Await it, or retain and join its owning fiber. |
-| AXG013 | Waiting on elapsed time instead of a fact (`Task.Delay`, `Thread.Sleep` as a synchronisation primitive) | Wait for a fact, not elapsed time: complete a `Deferred`/`TaskCompletionSource` and wait with a deadline, or step the test clock. |
-| AXG014 | Raw `Task`/`ValueTask` outside the boundary edge | Move it to the boundary, or use `Flow.fromTask`/`attemptTask` so the workflow owns it. |
-
-**Never add an `// axial-allow-*` directive to silence an error.** Move the effect into a service on the env and call it through the env. At a host boundary, prefer the host's asynchronous startup and shutdown hooks rather than suppressing a blocking effect.
-
-`TimeZoneInfo.Local` and `System.IO.Path` are not flagged. `IFileSystem` members (`fs.DirectoryExists`, `fs.GetCurrentDirectory()`) are the sanctioned way to do synchronous checks at a boundary.
+Then test the stopping paths: interrupt the work midway and assert the cleanup ran (reference.md, Tests).
 
 ## Look up exact signatures
 
-Before guessing an overload or a constraint, read the API reference. Hidden requirements (for example `Cache.make` needing `'env :> IHasClock`) show up there and in compile errors, not in the type at a glance.
-
-- API index for agents: https://adz.github.io/Axial/llms.txt
-- Docs: https://adz.github.io/Axial/
-
-[Log Dug](https://github.com/adz/logdug), a log viewer built on all of these libraries, is the complete worked example these notes come from. The `Files` service, the runtime root and the search pipeline sketched above are in its `src/LogDug.Core/Files/`, `Runtime.fs` and `Search.fs`.
+https://adz.github.io/Axial/llms.txt is the index for agents; the docs are at https://adz.github.io/Axial/. The XML files in the NuGet cache (`~/.nuget/packages/axial/<version>/lib/`) match the version you build against. [Log Dug](https://github.com/adz/logdug) is a full application built this way.

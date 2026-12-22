@@ -7,6 +7,8 @@ description: How to use Reified (Reified.Schema, Constraint, Refinements, Data, 
 
 Reified turns a model's rules into data. One declaration drives validation (with paths), a compiled JSON codec, JSON Schema, and metadata. Everything is reflection-free, so it is NativeAOT- and trimming-safe.
 
+Checked against Reified.Schema 0.14.0.
+
 Install `Reified.Schema` (it brings Constraint, Parse, Data and Refinements).
 
 ```fsharp
@@ -65,7 +67,8 @@ module SearchPattern =
                 | Some message -> Error(Violation.Atomic(AtomicViolation.Described($"Invalid regex: {message}", None)))
                 | None -> Ok())
 
-    let refinement = Refinement.define usable construct (fun (SearchPattern(query, _)) -> query)
+    let refinement =
+        Refinement.define usable (fun query -> SearchPattern(query, finderFor query)) (fun (SearchPattern(query, _)) -> query)
 
     let create query : Result<SearchPattern, string> =
         Refinement.createText refinement query
@@ -73,7 +76,7 @@ module SearchPattern =
 
 - `Refinement.define constraint construct project`. `project` must return exactly the raw value that was admitted.
 - `Refinement.createText` is `Refinement.create` plus `Violation.render`; use `Refinement.createWith render` when callers need a different error renderer.
-- Prefer built-in constraints (`between`, `present`, `maxLength`, `oneOf`, `email`) because they carry inspectable metadata. Use `Constraint.customWith` for rules no built-in describes; the message in `AtomicViolation.Described` is what `Violation.render` shows.
+- Prefer built-in constraints (`Constraint.between`, `present`, `maxLength`, `oneOf`, `email`) because they carry inspectable metadata. Use `Constraint.customWith` for rules no built-in describes; the message in `AtomicViolation.Described` is what `Violation.render` shows.
 - `Constraint.all [ ... ]` combines rules and reports every failure.
 - A refined union that holds a function has no structural equality. Compare such values with `obj.ReferenceEquals`.
 
@@ -81,7 +84,7 @@ module SearchPattern =
 
 Lift a sub-union schema into a case of a parent union with `UnionCase.value` — don't hand-write wrap/unwrap helpers:
 
-```fsharp
+```fsharp fragment
 UnionCase.value "customer" Command.Customer (function Command.Customer c -> Some c | _ -> None) customerCommandSchema
 ```
 
@@ -100,10 +103,10 @@ UnionCase.value "customer" Command.Customer (function Command.Customer c -> Some
 `Json.parseData` returns `Data`, a plain union you can pattern-match:
 
 ```fsharp
-match Json.parseData line with
-| Data.Object fields ->
-    fields |> List.tryFind (fun (key, _) -> key = "@t")      // fields keep their order and duplicates
-| _ -> None
+let timestamp (line: string) =
+    match Json.parseData line with
+    | Data.Object fields -> fields |> List.tryFind (fun (key, _) -> key = "@t") // fields keep their order and duplicates
+    | _ -> None
 // cases: Data.Null | Data.Text s | Data.Number token | Data.Bool b | Data.List items | Data.Object fields
 ```
 

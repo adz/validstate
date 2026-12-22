@@ -12,7 +12,7 @@ The skills teach an agent (Claude, Codex, pi) how to use these libraries well. T
 
 | Skill | Use it when |
 | --- | --- |
-| `validstate-axial` | Writing effects with Axial: `Flow`, `FlowStream`, `Queue`, `Hub`, `Cache`, `App`, file and clock services, Guardrails errors (AXG001-AXG008), and bridging flows into Elmish. |
+| `validstate-axial` | Writing effects with Axial: `Flow`, `FlowStream`, `Queue`, `Hub`, `Cache`, configuration, sockets, stopping and cleanup, Guardrails findings (AXG001-AXG014), and bridging flows into Elmish. |
 | `validstate-reified` | Declaring settings, config or DTO shapes, validating input, refining values into types that carry their invariants, and parsing JSON into `Data`. |
 | `validstate-elmish-avalonia-glue` | Connecting an Elmish program to Avalonia with F# viewmodels: projections, keyed lists, two-way text, and delivering background results safely. |
 | `validstate-fsharp-avalonia-aot` | Building an all-F# Avalonia 12 app with ShadUI that publishes with NativeAOT. |
@@ -20,6 +20,8 @@ The skills teach an agent (Claude, Codex, pi) how to use these libraries well. T
 | `validstate-verify` | Proving the app works before calling it done: behaviour tests, real-I/O service tests, headless UI, a self-test inside the NativeAOT binary, and CI reproduced on a clean machine. |
 
 Agents load a skill by themselves when a task matches its description. You can also ask for one by name.
+
+The skills are checked against Axial 0.18.0, Reified.Schema 0.14.0 and Elmish.Avalonia.Glue 0.2.1. CI compiles their F# examples against those packages (`scripts/check-skills.py`), so an example that uses a removed API fails the build.
 
 ## Install
 
@@ -66,7 +68,7 @@ Download this repository as a zip, then go to **Customize → Plugins → Add �
 `dotnet new validstate-app` creates an all-F# Avalonia app with everything these skills describe already in place, so a new project starts out passing its own checks:
 
 - Elmish with F# viewmodels through Glue, using thread-safe delivery;
-- Axial services under Guardrails, and an Axial runtime with a debounced, latest-wins pipeline;
+- Axial services under Guardrails (typed checks in CI), and an Axial runtime with a debounced, latest-wins pipeline;
 - Reified settings;
 - behaviour, real-I/O and headless UI tests;
 - a NativeAOT `--self-test`;
@@ -85,6 +87,7 @@ See [templates/README.md](templates/README.md). CI generates a project from the 
 .claude-plugin/plugin.json        the plugin (Claude Code, Claude.ai)
 .claude-plugin/marketplace.json   makes this repository installable as a marketplace
 skills/<name>/SKILL.md            one folder per skill, in the shared Agent Skills format
+scripts/check-skills.py           compiles the skills' F# examples and checks the Guardrails table
 templates/                        the dotnet new templates, packed as Validstate.Templates
 ```
 

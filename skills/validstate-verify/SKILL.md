@@ -5,13 +5,15 @@ description: How to prove an F# app built on Axial, Reified and Elmish actually 
 
 # Verify on the real thing
 
+Checked against Axial 0.18.0, Reified.Schema 0.14.0, Elmish 5, Avalonia 12.1.3 and xunit.v3 4.0.1 on the .NET 10 SDK.
+
 A build that compiles proves the types line up, nothing more. Each layer below catches a class of failure the layer above can't, and each item names a real failure it caught. Verify at the layer where the change could break, and say which layer you checked.
 
 ## 1. Pure logic: test behaviour, not wiring
 
 Parsers, renderers, view-shaping functions and Elmish `update` are pure functions, so test them directly with values:
 
-```fsharp
+```fsharp fragment
 [<Fact>]
 let ``stack trace lines join the entry above them`` () =
     let document = parse "2026-10-06 21:58:14 [ERR] Payment failed\nSystem.Exception: 502\n   at A.B()"
@@ -23,20 +25,25 @@ let ``stack trace lines join the entry above them`` () =
 - **Test `update` with plain messages and models.** It's host-neutral, so the same tests serve Glue, FuncUI, Elmish.WPF, Fabulous and Fable.
 - **Use only OS-neutral paths** (`Path.Combine`, `Path.GetTempPath()`). A test with `C:\logs` in it passes on Windows and fails in Linux CI.
 - **Avoid module-level values in xUnit modules** (Guardrails AXG004). Use a function that returns a fresh fixture.
-- **Never add an `// axial-allow-*` directive to make a Guardrails error go away**, in tests or code. Move the effect into a service on the env (tests then pass a fake or a temp-folder live service).
+- **Never silence a Guardrails finding just to get green.** Use the Axial operation; else claim the capability for a file whose whole job it is (a test helper that prepares real files claims `filesystem`); else allow the one call with a reason. Report each one to the human. `guardrails.md` in the `validstate-axial` skill has the forms.
+
+### See the test fail for the right reason
+
+Take the fix out (or break it on purpose), run the test, and **read the failure message**. It must be the assertion about the bug. A test that fails because it hit a time limit, could not find a file or did not compile also goes red without the fix, and proves nothing about it. If it can only time out, assert the fact itself: complete a `Deferred` at the point in question and check what had happened by then.
 
 ## 2. Services: real I/O in a scratch folder
 
 - **Run file and archive code against `FileSystem.live` in a temp folder** (`Directory.CreateTempSubdirectory`). This catches real path, encoding and permission behaviour that a fake would hide.
 - **Prove resources are released, not just that values come back:**
 
-  ```fsharp
+  ```fsharp fragment
   let first = collect (Files.lines node |> FlowStream.take 2)
   use exclusive = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None) // throws if still open
   ```
 
-- **Prove latest-wins and cancellation with two quick requests.** Assert that only the second request's events arrive.
-- **Drive time-based code (`debounce`, `throttle`, timeouts) with a manual clock**, not real sleeps. Run the flow under `Flow.runTest env flow` (or `Flow.runTestWith (TestPlatform.create ()) env flow`), then advance time with `TestClock.advance duration` or `TestClock.advanceAll` inside a flow. Read the recording sink via `platform.Log.Entries`. If you must use real time, wait on a condition with a generous upper bound. Never sleep a fixed amount and assert.
+- **Prove latest-wins with two quick requests.** Assert that only the second request's events arrive.
+- **Interrupt work in the middle, for everything that must clean up.** Wait on a `Deferred` that says the work has begun, call `Fiber.interrupt`, then assert two things: the cleanup ran to its end, and the exit is still an interruption (`Cause.isInterrupted`). Do it again with a write in flight, and assert the order in which the write and the compensation arrived. An example is in `reference.md` of the `validstate-axial` skill, under Tests.
+- **Drive time-based code (`debounce`, `throttle`, timeouts) with a manual clock**, not real sleeps. Run the flow under `Flow.runTest env flow` (or `Flow.runTestWith platform env flow` with `TestPlatform.create ()`). Fork the work, wait with `TestClock.awaitSleepers 1` until it sleeps, then call `TestClock.advance duration`. Log entries are in `platform.Log.Entries`. The clock is part of the runtime, so the environment needs no clock. If you must use real time, wait on a condition with a generous upper bound. Never sleep a fixed amount and assert.
 - **Test the boundary on hostile input:** archive paths with a leading `/`, empty files, binary files, nanosecond timestamps, invalid regex.
 
 ## 3. The real UI, headless
@@ -65,7 +72,17 @@ Unit tests run on the JIT. NativeAOT and trimming can still break reflection-bas
 
 Run it on every published binary in CI and before every release. Add a check whenever a feature leans on reflection, globalization or a native library. A `--snapshot <png>` flag that renders the window after a scripted action proves the native build draws correctly, without needing a screen.
 
-## 5. A clean machine: CI and a fresh clone
+## 5. The whole set of rules: Full Guardrails
+
+An ordinary build runs Axial.Guardrails in Fast mode: half of the rules, on changed files, as hints. It cannot see dropped cancellation, discarded work or `CancellationToken.None`. Before you say that work on flows is done, and in CI:
+
+```sh
+dotnet build -p:AxialGuardrailsMode=Full
+```
+
+Once a human has approved the policy, `dotnet axial check --full` also checks that no loosening waits for review.
+
+## 6. A clean machine: CI and a fresh clone
 
 - **Reproduce CI locally in a clean container** before guessing:
 
@@ -79,13 +96,15 @@ Run it on every published binary in CI and before every release. Add a check whe
 - **On the .NET 10 SDK, xUnit v3 needs Microsoft.Testing.Platform:** set `"test": { "runner": "Microsoft.Testing.Platform" }` in `global.json`, and run `dotnet test --project <tests>`.
 - **Job logs need a login, but check-run annotations don't.** When a public CI run fails, read `/repos/<owner>/<repo>/check-runs/<job id>/annotations` before asking for logs.
 
-## 6. Concurrency claims: measure them
+## 7. Concurrency claims: measure them
 
-When code depends on something being thread-safe, measure it rather than trusting a doc comment. Two threads dispatching into Elmish 5 for 200,000 messages each produced 474,352 and 629,785 `update` calls, and once crashed the process. That's why every background result must be posted to the Elmish thread before dispatching. Shutdown is the other trap: waiting on an Axial `App` stop from the UI thread deadlocks, so stop it from the thread pool.
+When code depends on something being thread-safe, measure it rather than trusting a doc comment. Two threads dispatching into Elmish 5 for 200,000 messages each produced 474,352 and 629,785 `update` calls, and once crashed the process. That's why every background result must be posted to the Elmish thread before dispatching. Shutdown is the other trap: if the UI thread blocks in `StopAndWait` while a finalizer needs that thread, neither can go on. Await `Stop()` with the event loop running.
 
 ## Before you say it's done
 
-- [ ] The changed logic has a behaviour test that fails without the change.
+- [ ] The changed logic has a behaviour test that fails without the change, and you read the message: it fails because of the bug.
+- [ ] Work that can be stopped was stopped in the middle, and its cleanup finished.
+- [ ] A Full Guardrails build is clean; new claims and allowances are listed in the reply.
 - [ ] Services were exercised against a real temp folder, including release of resources.
 - [ ] A visible change was seen in a headless capture.
 - [ ] The NativeAOT binary's `--self-test` passes, if anything AOT-sensitive changed.

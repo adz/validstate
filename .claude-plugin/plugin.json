@@ -2,7 +2,7 @@
   "name": "validstate",
   "displayName": "validstate",
   "description": "Skills for building reliable F# software with Axial, Reified and Elmish.Avalonia.Glue: explicit effects and streams under Axial.Guardrails, validated models and codecs, all-F# Avalonia UIs, and NativeAOT.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": {
     "name": "Adam Davies",
     "url": "https://github.com/adz"

@@ -7,6 +7,8 @@ description: How to connect an Elmish program to Avalonia with Elmish.Avalonia.G
 
 Glue keeps normal AXAML and compiled bindings while all state lives in one Elmish `Model`. Pick the **projection** style for F#: a stable F# viewmodel receives each model and copies it into bindable properties. (ElmView's write-back routing is designed around C# expression selectors; projection needs none and stays AOT-safe.)
 
+Checked against Elmish.Avalonia.Glue and its Projection package 0.2.1, Elmish 5.0.2, Avalonia 12.1.3 and Axial.ElmishFlows 0.18.0.
+
 Packages: `Elmish`, `Elmish.Avalonia.Glue`, `Elmish.Avalonia.Glue.Projection` (`Elmish.Glue.Core` comes with them).
 
 ## Project layout
@@ -59,6 +61,8 @@ Rules:
 ## Start the program
 
 ```fsharp
+let vm = MainVm()
+
 let postToUi =
     Action<Action>(fun action ->
         if Dispatcher.UIThread.CheckAccess() then action.Invoke()
@@ -74,7 +78,7 @@ let connection =
 
 Use `startAndBindWithPost` with an inline-when-on-UI-thread post rather than `Elmish.Avalonia.Glue.ElmishHost.startAndBind`, which always queues. With inline delivery a keystroke dispatches, updates and refreshes in one pass, so a `TwoWay` TextBox never sees a stale echo of its own text. Keep the returned connection, dispose it on exit, and use `connection.Dispatch` to drive the app from tests or startup options.
 
-Background work (Axial flows, timers, file watchers) must post its result message to the UI thread, for example through an `env.Post` function, and dispatch there. **Never call `dispatch` from a worker thread.** Elmish's dispatch loop is single-threaded: two threads dispatching at once process messages more than once and can crash the process with a `NullReferenceException` (verified: 400,000 messages from two threads produced 474,352 and 629,785 `update` calls, and one run crashed). That includes a command's continuation on the thread pool and a callback from a search worker.
+Run background work through `Axial.ElmishFlows` (`Cmd.OfFlow`, `Sub.OfFlowStream`). It posts every result with the `Post` function in `ElmishRuntimeOptions`, which belongs there and not in the environment or model. Other background work must post its message to the UI thread itself. **Never call `dispatch` from a worker thread.** Elmish's dispatch loop is single-threaded: two threads dispatching at once process messages more than once and can crash the process with a `NullReferenceException` (verified: 400,000 messages from two threads produced 474,352 and 629,785 `update` calls, and one run crashed). That includes a command's continuation on the thread pool and a callback from a search worker.
 
 ## Lists
 
@@ -84,7 +88,7 @@ Background work (Axial flows, timers, file watchers) must post its result messag
 
 ## Testing the real UI headless
 
-```fsharp
+```fsharp fragment
 AppBuilder.Configure<App>().UseSkia()
     .UseHeadless(AvaloniaHeadlessPlatformOptions(UseHeadlessDrawing = false))
     .WithInterFont().SetupWithoutStarting() |> ignore
