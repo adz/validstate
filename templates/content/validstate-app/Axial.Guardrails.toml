@@ -1,0 +1,15 @@
+version = 2
+# Findings accepted when adopting Guardrails. This project starts with none.
+baseline = "Axial.Guardrails.baseline"
+
+# Raw file, clock, environment, console and task calls are errors in domain code.
+[default]
+role = "domain"
+
+[projects]
+host = ["src/MyApp/MyApp.fsproj"]
+test = ["tests/**/*.fsproj"]
+
+# Files that enforce this policy; `axial policy review` lists their changes.
+[review]
+automation = [".github/workflows/**"]

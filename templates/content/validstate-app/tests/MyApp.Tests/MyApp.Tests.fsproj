@@ -5,7 +5,8 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Support.fs" />
+    <!-- Sets up real files for the tests that run against FileSystem.live. -->
+    <Compile Include="Support.fs" AxialCapability="filesystem" />
     <Compile Include="CoreTests.fs" />
     <Compile Include="HeadlessTests.fs" />
   </ItemGroup>

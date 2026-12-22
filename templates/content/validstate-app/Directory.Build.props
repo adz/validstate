@@ -9,8 +9,6 @@
     <WarningsAsErrors>$(WarningsAsErrors);FS0025</WarningsAsErrors>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
-    <!-- Direct file, clock, environment or console calls fail the build; use Axial services instead. -->
-    <AxialGuardrailsSeverity>error</AxialGuardrailsSeverity>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="FSharp.Core" />

@@ -13,6 +13,8 @@
     <Compile Include="ViewModels.fs" />
     <Compile Include="Views/MainWindow.axaml.fs" />
     <Compile Include="Shell.fs" />
+    <!-- Bridges Avalonia's synchronous lifetime events to asynchronous startup and shutdown with raw tasks. -->
+    <Compile Include="DesktopLifecycle.fs" AxialCapability="concurrency" />
     <Compile Include="App.axaml.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
@@ -25,7 +27,6 @@
     <PackageReference Include="Elmish.Avalonia.Glue.Projection" />
     <PackageReference Include="Axial" />
     <PackageReference Include="Axial.FileSystem" />
-    <PackageReference Include="Axial.PlatformService" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\MyApp.Core\MyApp.Core.fsproj" />

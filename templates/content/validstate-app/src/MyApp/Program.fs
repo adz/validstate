@@ -22,10 +22,10 @@ let private selfTest () =
 
     match Flow.run platform (SelfTest.run platform) with
     | Exit.Success results ->
-        printfn "%s" (SelfTest.render results)
+        Console.WriteLine(SelfTest.render results)
         if results |> List.forall _.Passed then 0 else 1
     | Exit.Failure cause ->
-        printfn "%s" (Cause.prettyPrint id cause)
+        Console.WriteLine(Cause.prettyPrint id cause)
         2
 
 [<EntryPoint; STAThread>]

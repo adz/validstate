@@ -9,7 +9,7 @@
   ],
   "identity": "Validstate.App",
   "name": "validstate app: F#, Avalonia, Elmish, Axial, Reified, NativeAOT",
-  "description": "An all-F# desktop app on Avalonia 12 and ShadUI with Elmish.Avalonia.Glue, Axial (Guardrails at error severity), Reified settings, headless UI tests, a NativeAOT self-test, and CI and release workflows.",
+  "description": "An all-F# desktop app on Avalonia 12 and ShadUI with Elmish.Avalonia.Glue, Axial with Guardrails, Reified settings, headless UI tests, a NativeAOT self-test, and CI and release workflows.",
   "shortName": "validstate-app",
   "sourceName": "MyApp",
   "preferNameDirectory": true,

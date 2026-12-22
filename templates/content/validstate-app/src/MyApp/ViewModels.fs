@@ -12,9 +12,9 @@ type EntryVm(initial: FileEntry) =
     let mutable entry = initial
 
     static let size (bytes: int64) =
-        if bytes < 1024L then $"{bytes} B"
-        elif bytes < 1024L * 1024L then $"{float bytes / 1024.0:F1} KB"
-        else $"{float bytes / 1024.0 / 1024.0:F1} MB"
+        if bytes < 1024L then $"{string bytes} B"
+        elif bytes < 1024L * 1024L then (float bytes / 1024.0).ToString "F1" + " KB"
+        else (float bytes / 1024.0 / 1024.0).ToString "F1" + " MB"
 
     member _.Name = entry.Name
     member _.Kind = if entry.IsFolder then "folder" else "file"

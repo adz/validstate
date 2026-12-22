@@ -4,7 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <PackageType>Template</PackageType>
     <PackageId>Validstate.Templates</PackageId>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Title>validstate templates</Title>
     <Authors>Adam Davies</Authors>
     <Description>dotnet new templates for F# apps on the validstate libraries: Axial, Reified and Elmish.Avalonia.Glue, with Avalonia, NativeAOT, headless tests and release workflows.</Description>

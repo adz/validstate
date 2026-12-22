@@ -1,7 +1,6 @@
 module MyApp.Tests.HeadlessTests
 
 open System
-open System.Diagnostics
 open System.IO
 open System.Reflection
 open System.Threading
@@ -11,7 +10,6 @@ open Avalonia.Controls
 open Avalonia.Controls.ApplicationLifetimes
 open Avalonia.Headless
 open Avalonia.Threading
-open Axial.PlatformService
 open Xunit
 open MyApp
 open MyApp.UI
@@ -20,14 +18,11 @@ open MyApp.Tests.Support
 /// Pumps the UI until a named condition holds. The limit is an upper bound, not a delay, and a timeout
 /// names what it was waiting for.
 let private pumpUntil (description: string) (condition: unit -> bool) =
-    let clock = Stopwatch.StartNew()
-
-    while not (condition ()) && clock.Elapsed < TimeSpan.FromSeconds 60.0 do
+    let reached () =
         Dispatcher.UIThread.RunJobs()
-        Thread.Sleep 10
+        condition ()
 
-    Dispatcher.UIThread.RunJobs()
-    if not (condition ()) then failwith $"Timed out waiting for: {description}"
+    if not (SpinWait.SpinUntil(reached, TimeSpan.FromSeconds 60.0)) then failwith $"Timed out waiting for: {description}"
 
 let private disposable (dispose: unit -> unit) =
     { new IDisposable with member _.Dispose() = dispose () }
@@ -257,8 +252,7 @@ let private verifyCleanupAfterExitedStartupTimeout () =
     Assert.Equal(Some 1, harness.ExitCode())
 
     started.SetResult(1)
-    let clock = Stopwatch.StartNew()
-    while harness.StopCalls() = 0 && clock.Elapsed < TimeSpan.FromSeconds 5.0 do Thread.Sleep 1
+    SpinWait.SpinUntil((fun () -> harness.StopCalls() = 1), TimeSpan.FromSeconds 5.0) |> ignore
     Assert.Equal(1, harness.StopCalls())
     Assert.Equal(0, harness.UiStarts())
 
@@ -282,13 +276,13 @@ let private scenario () =
         .SetupWithoutStarting()
     |> ignore
 
-    let settingsFolder = Directory.CreateTempSubdirectory "myapp-settings"
+    let settingsFolder = scratchFolder ()
 
     let mutable startup: Result<Runtime, exn> option = None
 
     Async.StartWithContinuations(
         Runtime.start
-            { PlatformEnv.live () with EnvironmentVariables = EnvironmentVariables.fromPairs [ "APPDATA", settingsFolder.FullName ] }
+            { PlatformEnv.live () with SettingsFolder = settingsFolder }
             Shell.postToDispatcher,
         (Ok >> Some >> fun result -> startup <- result),
         (Error >> Some >> fun result -> startup <- result),
@@ -317,7 +311,7 @@ let private scenario () =
 
     use frame = window.CaptureRenderedFrame()
     let shot = Path.Combine(Path.GetTempPath(), "myapp-headless.png")
-    frame.Save shot
+    frame.Save(shot, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default)
     Assert.True(FileInfo(shot).Length > 1000L, "the capture is not empty")
 
     (connection :> IDisposable).Dispose()
@@ -358,5 +352,5 @@ let ``the window lists a folder and filters it as you type`` () =
                 failure <- Some error)
 
     thread.Start()
-    thread.Join()
+    thread.Join() // axial-allow-raw-effect: (why: the test method must wait for the thread that owns the headless dispatcher)
     failure |> Option.iter (fun error -> raise (Exception("Headless scenario failed", error)))

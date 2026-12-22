@@ -38,6 +38,10 @@ jobs:
       - name: Build
         run: dotnet build MyApp.slnx --configuration Release --no-restore --nologo -v minimal -m:1
 
+      # An ordinary build runs only the syntax hints. This runs every typed rule.
+      - name: Guardrails
+        run: dotnet build MyApp.slnx --configuration Release --no-restore --nologo -v minimal -m:1 -p:AxialGuardrailsMode=Full
+
       # Includes the headless Avalonia scenario, which drives the real window.
       - name: Test
         run: dotnet test --project tests/MyApp.Tests/MyApp.Tests.fsproj --configuration Release --no-build

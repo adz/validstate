@@ -34,7 +34,7 @@ module App =
         Cmd.ofEffect (fun _ -> Queue.tryOffer command runtime.Env.Requests |> ignore)
 
     let private saveSettings (runtime: Runtime) settings =
-        Settings.save settings
+        Settings.save runtime.Env.SettingsFolder settings
         |> Flow.recover (fun _ -> Flow.succeed ())
         |> Cmd.OfFlow.start "save-settings" runtime.Elmish
 
@@ -48,7 +48,7 @@ module App =
               Settings = Settings.defaults }
 
         let model, listCmd = request runtime model
-        let loadSettings = Cmd.OfFlow.perform "load-settings" runtime.Elmish Settings.load SettingsLoaded
+        let loadSettings = Cmd.OfFlow.perform "load-settings" runtime.Elmish (Settings.load runtime.Env.SettingsFolder) SettingsLoaded
         model, Cmd.batch [ listCmd; loadSettings ]
 
     let update (runtime: Runtime) (msg: Msg) (model: Model) : Model * Cmd<Msg> =
@@ -87,4 +87,4 @@ module App =
         | Loading -> "Listing…"
         | Failed message -> message
         | Ready when visible = 1 -> "1 item"
-        | Ready -> $"{visible} items"
+        | Ready -> $"{string visible} items"

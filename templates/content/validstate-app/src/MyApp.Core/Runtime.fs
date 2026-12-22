@@ -5,7 +5,6 @@ open System.Threading
 open System.Threading.Tasks
 open Axial
 open Axial.ElmishFlows
-open Axial.Layers
 
 /// The running Axial application behind the UI. Axial.ElmishFlows owns its root scope and delivers every
 /// command and subscription result through the host's Post function.
@@ -29,7 +28,7 @@ module Runtime =
     let answer (request: ListRequest) : Flow<'env, Never, ListingEvent> when 'env :> Axial.FileSystem.IHasFileSystem =
         Folder.list request.Folder
         |> Flow.map (fun entries -> Listed(request.Id, entries |> List.filter (Folder.matches request.Filter)))
-        |> Flow.recover (fun error -> Flow.succeed (ListingFailed(request.Id, string error)))
+        |> Flow.recover (fun error -> Flow.succeed (ListingFailed(request.Id, error.ToString())))
 
     /// Waits for requests to settle, then answers only the newest. Elmish owns this stream as a subscription.
     let listings (requests: Queue<ListRequest>) : FlowStream<AppEnv, Never, ListingEvent> =
@@ -45,8 +44,7 @@ module Runtime =
 
             return
                 { FileSystem = platform.FileSystem
-                  Clock = platform.Clock
-                  EnvironmentVariables = platform.EnvironmentVariables
+                  SettingsFolder = platform.SettingsFolder
                   Requests = requests }
         })
 
@@ -56,7 +54,9 @@ module Runtime =
             let options =
                 { Post = post
                   OnDefect = (fun defect -> post (fun () -> raise (InvalidOperationException defect.Rendered)))
-                  HistoryCapacity = 32 }
+                  HistoryCapacity = 32
+                  Clock = None
+                  LogSink = None }
 
             let! started = ElmishRuntime.startLayer options layer platform
 

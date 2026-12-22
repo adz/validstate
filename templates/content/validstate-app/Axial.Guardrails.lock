@@ -1,0 +1,9 @@
+version = 2
+BASELINE_PATH  Axial.Guardrails.baseline
+SHA256  9abe2edc195cbffd1b65dde5c8c73e6ce594360981294e6c31a673071e97e051  Axial.Guardrails.baseline
+SHA256  605dfaf1b1a77e88fa099a374d8495f070749bdcdaa5583c99cd96bf80adabdd  Axial.Guardrails.toml
+SHA256  2201d2deef9acb5131d87ad98cd53d956af5aa3e11b83ba376e0c6cef8e7e29e  Directory.Build.props
+SHA256  14b7ee75bc0d35a02c4e8e6131cc54bf8df1f758c2200a521a085c6531a30f64  Directory.Packages.props
+CLAIM  src/MyApp/MyApp.fsproj	concurrency	src/MyApp/DesktopLifecycle.fs
+CLAIM  tests/MyApp.Tests/MyApp.Tests.fsproj	filesystem	tests/MyApp.Tests/Support.fs
+SUPPRESSION  tests/MyApp.Tests/HeadlessTests.fs	1	// axial-allow-raw-effect:(why: the test method must wait for the thread that owns the headless dispatcher)

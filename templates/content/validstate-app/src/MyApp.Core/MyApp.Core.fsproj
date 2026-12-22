@@ -14,7 +14,7 @@
   <ItemGroup>
     <PackageReference Include="Axial" />
     <PackageReference Include="Axial.FileSystem" />
-    <PackageReference Include="Axial.PlatformService" />
+    <PackageReference Include="Axial.Configuration" />
     <PackageReference Include="Axial.ElmishFlows" />
     <PackageReference Include="Reified.Schema" />
     <PackageReference Include="Elmish" />
