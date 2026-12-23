@@ -21,7 +21,7 @@ The skills teach an agent (Claude, Codex, pi) how to use these libraries well. T
 
 Agents load a skill by themselves when a task matches its description. You can also ask for one by name.
 
-The skills are checked against Axial 0.18.0, Reified.Schema 0.14.0 and Elmish.Avalonia.Glue 0.2.1. CI compiles their F# examples against those packages (`scripts/check-skills.py`), so an example that uses a removed API fails the build.
+The skills are checked against Axial 0.19.0, Reified.Schema 0.14.0 and Elmish.Avalonia.Glue 0.2.1. CI compiles their F# examples against those packages (`scripts/check-skills.py`), so an example that uses a removed API fails the build.
 
 ## Install
 

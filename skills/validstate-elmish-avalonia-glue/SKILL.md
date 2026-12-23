@@ -7,7 +7,7 @@ description: How to connect an Elmish program to Avalonia with Elmish.Avalonia.G
 
 Glue keeps normal AXAML and compiled bindings while all state lives in one Elmish `Model`. Pick the **projection** style for F#: a stable F# viewmodel receives each model and copies it into bindable properties. (ElmView's write-back routing is designed around C# expression selectors; projection needs none and stays AOT-safe.)
 
-Checked against Elmish.Avalonia.Glue and its Projection package 0.2.1, Elmish 5.0.2, Avalonia 12.1.3 and Axial.ElmishFlows 0.18.0.
+Checked against Elmish.Avalonia.Glue and its Projection package 0.2.1, Elmish 5.0.2, Avalonia 12.1.3 and Axial.ElmishFlows 0.19.0.
 
 Packages: `Elmish`, `Elmish.Avalonia.Glue`, `Elmish.Avalonia.Glue.Projection` (`Elmish.Glue.Core` comes with them).
 

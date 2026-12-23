@@ -1,11 +1,13 @@
 ---
 name: validstate-axial
-description: How to write F# effects with Axial 0.18 (Flow, FlowStream, Deferred, Queue, Cache, Axial.FileSystem, Axial.Configuration, Axial.Process, Axial.ElmishFlows) under Axial.Guardrails. Use when writing or reviewing F# code that reads files or configuration, starts processes, talks to sockets, waits, times out, cancels, cleans up, runs background work, or uses Task, CancellationToken, TaskCompletionSource, locks or threads in an Axial project; when designing an Axial service or bridging flows into Elmish; when a build reports AXG001-AXG014; or when adding or upgrading Axial.
+description: How to write F# effects with Axial 0.19 (Flow, FlowStream, Deferred, Queue, Cache, Axial.FileSystem, Axial.Configuration, Axial.Process, Axial.Network, Axial.ElmishFlows) under Axial.Guardrails. Use when writing or reviewing F# code that reads files or configuration, starts processes, talks to sockets, waits, times out, cancels, cleans up, runs background work, or uses Task, CancellationToken, TaskCompletionSource, locks or threads in an Axial project; when designing an Axial service or bridging flows into Elmish; when a build reports AXG001-AXG014; or when adding or upgrading Axial.
 ---
 
 # Axial, the validstate way
 
-Checked against Axial 0.18.0 (all `Axial.*` packages share one version). Axial is pre-1.0 and minor versions remove APIs: if the project pins another version, check signatures before copying.
+Checked against Axial 0.19.0 (all `Axial.*` packages share one version). Axial is pre-1.0 and minor versions remove APIs: if the project pins another version, check signatures before copying.
+
+**Look up every Axial function you are not sure of; do not guess names or argument order.** `dotnet axial api Flow.timeout` prints the signature, notes and an example from the packages this project uses (Look up exact signatures, below).
 
 `Flow<'env, 'error, 'value>` is a cold description of work: what it may touch, how it can fail, what it gives. Nothing runs until a boundary starts it.
 
@@ -168,5 +170,13 @@ For a finding, in this order: use the Axial operation; else, if the file's whole
 Then test the stopping paths: interrupt the work midway and assert the cleanup ran (reference.md, Tests).
 
 ## Look up exact signatures
+
+```sh
+dotnet axial api Flow.timeout          # one function: signature, notes, example
+dotnet axial api Flow                  # everything in a module or package
+dotnet axial api --find "time limit"   # when you do not know the name
+```
+
+It works offline and reads the versions that the project restored, so it is right where memory and web pages may not be. It comes with `Axial.Tool` 0.19 or later; add `--project <path>` when the project is in another folder. Every Guardrails finding ends with the lookup for its replacement: run it before you write the fix. `dotnet axial init --agents` puts this rule in the project's `AGENTS.md`.
 
 https://adz.github.io/Axial/llms.txt is the index for agents; the docs are at https://adz.github.io/Axial/. The XML files in the NuGet cache (`~/.nuget/packages/axial/<version>/lib/`) match the version you build against. [Log Dug](https://github.com/adz/logdug) is a full application built this way.

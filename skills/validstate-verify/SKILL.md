@@ -5,7 +5,7 @@ description: How to prove an F# app built on Axial, Reified and Elmish actually 
 
 # Verify on the real thing
 
-Checked against Axial 0.18.0, Reified.Schema 0.14.0, Elmish 5, Avalonia 12.1.3 and xunit.v3 4.0.1 on the .NET 10 SDK.
+Checked against Axial 0.19.0, Reified.Schema 0.14.0, Elmish 5, Avalonia 12.1.3 and xunit.v3 4.0.1 on the .NET 10 SDK.
 
 A build that compiles proves the types line up, nothing more. Each layer below catches a class of failure the layer above can't, and each item names a real failure it caught. Verify at the layer where the change could break, and say which layer you checked.
 

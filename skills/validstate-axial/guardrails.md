@@ -1,6 +1,6 @@
 # Axial.Guardrails
 
-Checked against Axial.Guardrails 0.18.0. Guardrails point at the Axial operation to use instead; the finding's text names it. They guide: an unverified hint never fails a build.
+Checked against Axial.Guardrails 0.19.0. Guardrails point at the Axial operation to use instead; the finding's text names it. They guide: an unverified hint never fails a build.
 
 ## Fast and Full
 
@@ -19,7 +19,7 @@ To see that the rules are live, add a file that calls `System.IO.File.Exists "x"
 
 | Code | Name | Reports | Do instead |
 | --- | --- | --- | --- |
-| AXG001 | `raw-effect` | Clock, files, environment, `TimeZoneInfo.Local`, console, process, random, GUID, `new HttpClient`, blocking waits (`.Result`, `.Wait()`) | The Axial operation or service it names |
+| AXG001 | `raw-effect` | Clock, files, environment, `TimeZoneInfo.Local`, console, process, random, GUID, `new HttpClient`, sockets and pipes, blocking waits (`.Result`, `.Wait()`) | The Axial operation or service it names |
 | AXG002 | `stale-allow` | An allowance or note that is malformed or covers nothing | Delete or correct it |
 | AXG003 | `raise-in-flow` | `raise`, `failwith` in `flow { }` | `Flow.fail`, or `Flow.die` for a bug |
 | AXG004 | `shared-fixture` | A module-level value in an xUnit module | A function that builds it |
@@ -45,7 +45,7 @@ Take the first that fits.
    <Compile Include="Live/SerialPort.fs" AxialCapability="concurrency" />
    ```
 
-   Built in: `clock`, `blocking`, `processors`, `concurrency`, `secure-random`, `environment`, `random`, `guid`, `timezone`, `console`, `filesystem`, `process`, `http`, `websocket`. Separate several with `;`.
+   Built in: `clock`, `blocking`, `processors`, `concurrency`, `secure-random`, `environment`, `random`, `guid`, `timezone`, `console`, `filesystem`, `process`, `http`, `websocket`, `network`. Separate several with `;`.
 3. **Allow one call**, on its line or the line before. `gap` names what Axial lacks; `why` says why the raw call is deliberate:
 
    ```fsharp

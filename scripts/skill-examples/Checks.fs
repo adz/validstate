@@ -3,14 +3,18 @@
 module Skills.Checks
 
 open System
-open System.Net
-open System.Net.Sockets
-open System.Threading
-open System.Threading.Tasks
 open Axial
+open Axial.Network
 open Axial.State
 open Skills.validstate_axial_reference
 open Skills.validstate_axial_SKILL // last: both documents declare the same helper types, and most checks use these
+
+type Net = {
+    Network: INetwork
+} with
+
+    interface IHasNetwork with
+        member this.Network = this.Network
 
 let mutable failures = 0
 
@@ -100,57 +104,50 @@ let checkExamples () =
          | _ -> "another exit")
 
     // A device that answers with what it got, except that it stays silent for a zero.
-    use listener = new TcpListener(IPAddress.Loopback, 0)
-    listener.Start()
-
-    let mutable connections = 0
-    let clients = ResizeArray<Task>()
-
-    let rec serve () : Task =
-        task {
-            let! client = listener.AcceptTcpClientAsync()
-            Interlocked.Increment &connections |> ignore
-
-            clients.Add(task {
-                use client = client
-                let stream = client.GetStream()
-                let buffer = Array.zeroCreate<byte> 1
-                let mutable count = 1
-
-                while count > 0 do
-                    let! read = stream.ReadAsync(buffer, 0, 1)
-                    count <- read
-                    if read > 0 && buffer[0] <> 0uy then do! stream.WriteAsync(buffer, 0, 1)
-            })
-
-            return! serve ()
-        }
-
-    let server = serve ()
-    let port = (listener.LocalEndpoint :?> IPEndPoint).Port
-    let connection = Ref.make Closed |> run
-    let device = Device("127.0.0.1", port, Semaphore.make 1 |> run, connection)
-    let answers = flow {
-        let! a = device.Ask([| 7uy |], 1)
-        let! b = device.Ask([| 8uy |], 1)
-        return a, b
-    }
-    let answered = answers |> Flow.run ()
-    check "a device answers over one connection" (answered = Exit.Success([| 7uy |], [| 8uy |]) && connections = 1) $"{connections} connections"
-
-    let silent =
+    let rec echo (connection: Connection) : Flow<Net, NetworkError, unit> =
         flow {
-            let! fiber = Flow.fork (device.Ask([| 0uy |], 1))
-            do! pause ()
-            let! exit = Fiber.interrupt fiber
-            let! left = Ref.get connection
-            return exit, left
+            match! Network.receiveExactly 1 connection with
+            | None -> ()
+            | Some bytes ->
+                if bytes[0] <> 0uy then do! Network.send bytes connection
+                return! echo connection
         }
-        |> run
 
-    check "a stopped question closes the connection" (interrupted (fst silent) && (snd silent).IsClosed) "it is still open"
-    let after = device.Ask([| 9uy |], 1) |> Flow.run ()
-    check "and the next one connects again" (after = Exit.Success [| 9uy |] && connections = 2) $"{connections} connections"
+    let answered, stopped, afterwards, again =
+        flow {
+            let! listener = Network.listen (Network.tcp "127.0.0.1" 0)
+            let! _ = listener |> Network.serve 5 (echo >> Flow.recover (fun _ -> Flow.succeed ())) |> Flow.fork
+
+            let! port =
+                match listener.Endpoint with
+                | Endpoint.Tcp(_, port) -> Flow.succeed port
+                | Endpoint.Local _ -> Flow.fail (NetworkError.ListenFailed(listener.Endpoint, "not a TCP port"))
+
+            let ask (device: Device) value = device.Ask([| value |], 1) |> Flow.localEnv ignore |> Flow.exit
+            let! device = connectDevice "127.0.0.1" port |> Flow.mapError (fun _ -> NetworkError.NotText)
+            let! first = ask device 7uy
+            let! second = ask device 8uy
+            let! fiber = Flow.fork (device.Ask([| 0uy |], 1) |> Flow.localEnv ignore)
+            do! pause ()
+            let! stopped = Fiber.interrupt fiber
+            let! afterwards = ask device 9uy
+            let! next = connectDevice "127.0.0.1" port |> Flow.mapError (fun _ -> NetworkError.NotText)
+            let! again = ask next 9uy
+            return (first, second), stopped, afterwards, again
+        }
+        |> Flow.scoped
+        |> Flow.run { Network = Network.live }
+        |> Exit.getOrThrow
+
+    check "a device answers over one connection" (answered = (Exit.Success [| 7uy |], Exit.Success [| 8uy |])) (string answered)
+    check "a stopped question stays stopped" (interrupted stopped) (string stopped)
+
+    check
+        "and closes the connection"
+        (match afterwards with Exit.Failure(Cause.Fail(Skills.validstate_axial_reference.ConnectionLost _)) -> true | _ -> false)
+        (string afterwards)
+
+    check "a new connection answers" (again = Exit.Success [| 9uy |]) (string again)
 
     check "the test clock example" (waitsBetweenAttempts () = [ "slept" ]) "no log entry"
     let clean = Ref.make false |> run
@@ -160,7 +157,6 @@ let checkExamples () =
         |> run
 
     check "the interruption example" cleaned "the finalizer did not run"
-    check "the device server is still up" (not server.IsFaulted) (string server.Exception)
     failures
 
 [<EntryPoint>]

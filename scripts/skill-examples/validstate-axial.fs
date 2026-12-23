@@ -5,6 +5,7 @@ open Axial.Console
 open Axial.ElmishFlows
 open Axial.FileSystem
 open Axial.HttpClient
+open Axial.Network
 open Axial.Process
 open Axial.State
 open Elmish

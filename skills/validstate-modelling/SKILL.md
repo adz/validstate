@@ -5,7 +5,7 @@ description: How to model an F# application so invalid states can't be built and
 
 # Modelling for correctness
 
-Checked against Reified.Schema 0.14.0, Axial 0.18.0 and Elmish 5.
+Checked against Reified.Schema 0.14.0, Axial 0.19.0 and Elmish 5.
 
 The validstate libraries share one idea: correctness should come from structure, not discipline. Put each rule where a type, a schema or an analyzer enforces it, and let every other piece of code trust it.
 

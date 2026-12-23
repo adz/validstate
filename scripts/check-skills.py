@@ -33,6 +33,7 @@ PACKAGES = {
     "Axial.Process": "Axial",
     "Axial.Console": "Axial",
     "Axial.HttpClient": "Axial",
+    "Axial.Network": "Axial",
     "Reified.Schema": None,
     "Reified.Schema.Testing": "Reified.Schema",
     "Elmish": None,
@@ -44,7 +45,7 @@ PACKAGES = {
 # Modules whose members are checked where the prose names them.
 MODULES = """
     App Archives Cache Cause Clock Config ConfigError ConfigSource Console Cmd.OfFlow Cmd.OfFlow.Latest Data Deferred
-    Dequeue ElmishRuntime Exit Fiber FileSystem Files Flow FlowStream Guid Hub Inspect Json Layer Log Never
+    Dequeue ElmishRuntime Exit Fiber FileSystem Files Flow FlowStream Framing Guid Hub Inspect Json Layer Log Network Never
     Parallelism Process Queue Random Ref Refinement Resource RunOn Schema SchemaErrors SchemaGen Semaphore
     Sub.OfFlowStream SubscriptionRef TestClock TestPlatform TimeZone UnionCase Violation Constraint
 """.split()

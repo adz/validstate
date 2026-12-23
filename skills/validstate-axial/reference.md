@@ -1,6 +1,6 @@
 # Axial reference
 
-Checked against Axial 0.18.0, Reified.Schema 0.14.0 and Elmish 5. The code in this file is compiled against those packages in CI; a block marked `fragment` is not.
+Checked against Axial 0.19.0, Reified.Schema 0.14.0 and Elmish 5. The code in this file is compiled against those packages in CI; a block marked `fragment` is not.
 
 ## Contents
 
@@ -8,7 +8,7 @@ Project setup · Configuration · Services · Sockets and streams · Streams of 
 
 ## Project setup
 
-Packages: `Axial`, and as needed `Axial.FileSystem`, `Axial.Configuration`, `Axial.Process`, `Axial.HttpClient`, `Axial.Console`, `Axial.ElmishFlows`, `Axial.Hosting`. Add `Axial.Guardrails` with `PrivateAssets="all"` to every project; each package you reference turns its own rules on. Then:
+Packages: `Axial`, and as needed `Axial.FileSystem`, `Axial.Configuration`, `Axial.Process`, `Axial.HttpClient`, `Axial.Network`, `Axial.Console`, `Axial.ElmishFlows`, `Axial.Hosting`. Add `Axial.Guardrails` with `PrivateAssets="all"` to every project; each package you reference turns its own rules on. Then:
 
 ```sh
 dotnet new tool-manifest
@@ -99,52 +99,41 @@ Members take `unit` as their environment: the live implementation captures its d
 
 ## Sockets and streams
 
-One `Flow.attemptTask` per .NET call, with its error mapped at once. The connection is a union, not a nullable field and a flag. A `FlowSemaphore` gives one caller at a time a turn. After any failure, timeout or stop the connection is closed, because half an answer may still be on its way and must not be read as the next one.
+`Axial.Network` connects over TCP (`Network.tcp`) and between programs on one computer (`Network.local`). Do not write your own `TcpClient` or named pipe code. A connection closes with its scope. `Framing` says where a message ends (`Framing.line`, `Framing.lengthPrefixed`, `Framing.header`, `Framing.until`, `Framing.exactly`); read with `Network.readFrame` and write with `Network.writeFrame`. It has no TLS and no UDP.
+
+A `FlowSemaphore` gives one caller at a time a turn. After any failure, timeout or stop the connection is closed, because half an answer may still be on its way and must not be read as the next one.
 
 ```fsharp
-type Connection =
-    | Closed
-    | Open of TcpClient
-
-type Device(host: string, port: int, turn: FlowSemaphore, connection: Ref<Connection>) =
-    let call (operation: CancellationToken -> Task) : Flow<unit, DeviceError, unit> =
-        Flow.attemptTask (fun token -> task { do! operation token })
-        |> Flow.mapError (fun error -> ConnectionLost error.Message)
-
-    let close: Flow<unit, Never, unit> =
-        Ref.getAndSet Closed connection
-        |> Flow.map (function
-            | Open client -> client.Dispose()
-            | Closed -> ())
-
-    let connected: Flow<unit, DeviceError, TcpClient> =
-        flow {
-            match! Ref.get connection with
-            | Open client -> return client
-            | Closed ->
-                let client = new TcpClient()
-                do! Ref.set (Open client) connection // before connecting, so that a stop here closes it too
-                do! call (fun token -> client.ConnectAsync(host, port, token).AsTask())
-                return client
-        }
-
+type Device(connection: Connection, turn: FlowSemaphore) =
     member _.Ask(request: byte array, replyLength: int) : Flow<unit, DeviceError, byte array> =
         flow {
-            let! client = connected
-            let stream = client.GetStream()
-            let reply = Array.zeroCreate<byte> replyLength
-            do! call (fun token -> stream.WriteAsync(ReadOnlyMemory request, token).AsTask())
-            do! call (fun token -> stream.ReadExactlyAsync(Memory reply, token).AsTask())
-            return reply
+            do! Network.send request connection
+
+            match! Network.receiveExactly replyLength connection with
+            | Some reply -> return reply
+            | None -> return! Flow.fail (NetworkError.ConnectionLost "the device closed the connection")
         }
+        |> Flow.mapError (fun error -> ConnectionLost(error.ToString()))
         |> Flow.timeout (TimeSpan.FromSeconds 5.0) NoReply
         |> Flow.onExit (function
             | Exit.Success _ -> Flow.succeed ()
-            | Exit.Failure _ -> close)
+            | Exit.Failure _ -> Network.close connection)
         |> Semaphore.withPermit turn
+
+/// Open until the scope closes. After a failed question, connect again in a new scope.
+let connectDevice (host: string) (port: int) : Flow<'env, DeviceError, Device> when 'env :> IHasNetwork =
+    flow {
+        let! connection =
+            Network.connect (Network.tcp host port)
+            |> Flow.mapError (fun error -> ConnectionLost(error.ToString()))
+            |> Flow.timeout (TimeSpan.FromSeconds 5.0) NoReply
+
+        let! turn = Semaphore.make 1
+        return Device(connection, turn)
+    }
 ```
 
-The timeout is inside the permit, so waiting for a turn does not use up the time for the reply. A command that changes something in the world also needs `finishOnceBegun` (SKILL.md, Stopping and cleanup): here a stop cancels the write and the read.
+The timeout is inside the permit, so waiting for a turn does not use up the time for the reply. A command that changes something in the world also needs `finishOnceBegun` (SKILL.md, Stopping and cleanup): here a stop cancels the write and the read. In a test, `TestNetwork` connects both ends in memory.
 
 ## Streams of values
 
@@ -291,4 +280,6 @@ What an older project or an older answer still says, and what replaced it:
 | `Flow.foldCause` (0.15) | `Flow.foldCauseFlow`, `Flow.exit` |
 | `ElmishRuntimeOptions` with three fields | Add `Clock` and `LogSink` |
 | allowances by number, or for a whole file (0.16) | By name for one call, or a claim (guardrails.md) |
+| own `TcpClient`, `Socket` or named pipe code, reported since 0.19 | `Axial.Network` |
+| own implementation of `IFileSystem` (0.19) | Add `CreateTemporaryDirectory` and `CopyPermissions` |
 | `Flow.zipPar` for two independent steps | `and!` in `flow { }` (new in 0.18) |
