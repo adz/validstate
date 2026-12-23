@@ -51,7 +51,25 @@ let homeFolder: Flow<unit, ConfigError list, string option> =
     |> Flow.map (fun variables -> Config.tryFind "HOME" variables |> Result.defaultValue None)
 ```
 
-Tests supply variables with `ConfigSource.environmentOf (Some "MYAPP") [ "MYAPP_HOST", "db" ]`. `Config.loadData` gives an `IConfig`; put it on the environment through `IHasConfig` only if code really looks settings up while it runs (`Config.required`, `Config.optional`, `Config.section`).
+**Only the host reads environment variables.** It loads them once into a configuration, a record with a type for each setting, and hands every part the settings that part needs. Nothing else knows a variable's name. A variable read deep in the code is an input that no signature shows, a test can only set it for the whole process, and a missing or wrong value shows up late, in the middle of the work.
+
+```fsharp fragment
+// Wrong: the code that sends mail reads the variable itself.
+let send mail = flow {
+    let host = Environment.GetEnvironmentVariable "MYAPP_MAIL_HOST"
+    ...
+}
+
+// Wrong too: a map or an IEnvironmentVariables service still spreads names and unchecked text.
+let send (variables: Map<string, string>) mail = ...
+
+// Right: the host loads the configuration, and this takes its part of it.
+let send (settings: MailSettings) mail = ...
+```
+
+A few simple settings need no schema: a plain record that the host fills in is enough. A test makes the record itself, and only the test of the loading needs variables. A child process gets its variables from the code that starts it.
+
+Tests of the loading supply variables with `ConfigSource.environmentOf (Some "MYAPP") [ "MYAPP_HOST", "db" ]`. `Config.loadData` gives an `IConfig`; put it on the environment through `IHasConfig` only if code really looks settings up while it runs (`Config.required`, `Config.optional`, `Config.section`).
 
 ## Services
 

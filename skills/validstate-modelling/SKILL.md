@@ -24,7 +24,7 @@ Two rules underlie everything below:
 | Which states a thing can be in (loading, showing, failed) | A **discriminated union** whose cases carry only the data valid in that state | Removes the "flag set but data missing" combinations. |
 | What the code may touch (files, HTTP, processes, your own services) | An **Axial service** on the environment | The type shows it, tests pass a fake, and Guardrails points at calls that go round it. |
 | Time, random values, GUIDs, logging | Nothing: Axial's **runtime** supplies them (`Clock.now`, `Guid.newGuid`, `Log.info`) | Tests replace the runtime; the model and the environment stay free of them. |
-| Configuration (environment variables, files, arguments) | A **Reified schema** loaded once with `Config.load`, then a plain value | Code past startup reads a typed value, not a variable name. |
+| Configuration (environment variables, files, arguments) | A **Reified schema** loaded once by the host with `Config.load`, then a plain record; each part gets only its own settings | Code past startup reads a typed value. Only the host knows a variable's name. |
 
 Prefer the lowest rung that prevents a real problem. A refinement that nothing downstream benefits from is a constraint dressed up as a type.
 

@@ -114,7 +114,7 @@ let finish (reason: EndReason) (ended: Deferred<EndReason, Never>) : bool = Defe
 | `FileSystemWatcher` | `Files.watch` |
 | `Console.*` | `Console.writeLine`, `Console.readLine` (Axial.Console) |
 | `Process.Start` | `Process.commandArgs` with `Process.toFlow`; to open a URL or document, `Process.shellOpen` |
-| `Environment.GetEnvironmentVariable` | `ConfigSource.environment`, loaded once at startup |
+| `Environment.GetEnvironmentVariable` | In the host only: `ConfigSource.environment`, loaded once into a typed configuration. Elsewhere, take the settings as a parameter |
 | `Environment.ProcessorCount` | `Parallelism.ofProcessors`, `Parallelism.count` |
 | `TimeZoneInfo.Local` | `TimeZone.local` |
 | `new HttpClient` per call | `IHttp` from Axial.HttpClient, over one shared client |
